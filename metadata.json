@@ -1,0 +1,8 @@
+{
+  "name": "LIFE MASTER 5.0",
+  "description": "Hệ sinh thái quản lý cuộc sống cá nhân tích hợp LUMI AI: sinh hoạt, tài chính, học tập, công việc, ghi chú, kế hoạch và trợ lý AI kết nối dữ liệu thực tế.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
