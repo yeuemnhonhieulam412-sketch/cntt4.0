@@ -1,290 +1,259 @@
-import React, { useRef, useState } from 'react';
-import { Download, RotateCcw, Trash2, Upload } from 'lucide-react';
-import { LifeMasterState, UserProfile } from '../../types/lifemaster';
-import { PWAInstallButton } from '../PWAInstallButton';
+import React, { useState } from 'react';
+import {
+  Database,
+  Download,
+  FileText,
+  HelpCircle,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
+import type { LifeMasterState } from '../../types/lifemaster';
+import type { LegalTab } from '../LegalSupportModal';
 
 interface SettingsViewProps {
   state: LifeMasterState;
-  onUpdateProfile: (profile: UserProfile) => void;
-  onResetSample: (mode: 'clear_sample' | 'restore_sample') => void;
-  onRestoreBackup: (data: LifeMasterState) => void;
-  onNotifyError: (msg: string) => void;
+  updateState: (updater: (prev: LifeMasterState) => LifeMasterState, successMsg?: string) => void;
+  onResetSample: (mode: 'clear_sample' | 'restore_sample') => Promise<void>;
+  onRestoreBackup: (imported: LifeMasterState) => Promise<void>;
+  onOpenLegalTab: (tab: LegalTab) => void;
+  pushToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   state,
-  onUpdateProfile,
+  updateState,
   onResetSample,
   onRestoreBackup,
-  onNotifyError,
+  onOpenLegalTab,
+  pushToast,
 }) => {
-  const [name, setName] = useState(state.profile.name);
-  const [email, setEmail] = useState(state.profile.email);
-  const [wakeTime, setWakeTime] = useState(state.profile.wakeTime);
-  const [sleepTime, setSleepTime] = useState(state.profile.sleepTime);
-  const [weeklyGoal, setWeeklyGoal] = useState(String(state.profile.weeklyStudyGoalHours));
-  const [monthlyGoal, setMonthlyGoal] = useState(String(state.profile.monthlyStudyGoalHours));
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { account, updateAccountDisplayName, deleteAccountAndData } = useAuth();
+  const [nameDraft, setNameDraft] = useState(state.profile.name);
+  const [confirmDelete, setConfirmDelete] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
-  const handleProfileSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    onUpdateProfile({
-      ...state.profile,
-      name: name.trim(),
-      email: email.trim(),
-      wakeTime,
-      sleepTime,
-      weeklyStudyGoalHours: Math.max(1, Number(weeklyGoal) || 20),
-      monthlyStudyGoalHours: Math.max(1, Number(monthlyGoal) || 80),
-    });
+  const saveProfile = () => {
+    const clean = nameDraft.trim();
+    if (!clean) return;
+    updateState(
+      (prev) => ({ ...prev, profile: { ...prev.profile, name: clean } }),
+      'Đã cập nhật hồ sơ cá nhân.',
+    );
+    void updateAccountDisplayName(clean);
   };
 
-  const handleToggleBrowserNotifications = async () => {
-    if (typeof Notification === 'undefined') {
-      onNotifyError('Trình duyệt này không hỗ trợ Web Notifications.');
-      return;
-    }
-    if (!state.profile.browserNotifications) {
-      const permission = await Notification.requestPermission();
-      if (permission === 'granted') {
-        onUpdateProfile({ ...state.profile, browserNotifications: true });
-      } else {
-        onNotifyError('Bạn chưa cấp quyền thông báo cho trình duyệt.');
-      }
-    } else {
-      onUpdateProfile({ ...state.profile, browserNotifications: false });
-    }
-  };
-
-  const handleExportJSON = () => {
-    const json = JSON.stringify(state, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
+  const exportBackup = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lifemaster-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `lifemaster-8.0-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    pushToast('success', 'Đã tải xuống tệp sao lưu JSON.');
   };
 
-  const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const importBackup = (file: File) => {
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as LifeMasterState;
+        const parsed = JSON.parse(String(reader.result || '')) as LifeMasterState;
         if (!parsed.profile || !Array.isArray(parsed.transactions)) {
-          throw new Error('Invalid');
+          throw new Error('Cấu trúc tệp sao lưu không hợp lệ.');
         }
-        onRestoreBackup(parsed);
-      } catch {
-        onNotifyError('Tệp sao lưu JSON không đúng định dạng LIFE MASTER 5.0.');
+        await onRestoreBackup(parsed);
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : 'Không thể đọc tệp sao lưu.');
       }
     };
     reader.readAsText(file);
-    e.target.value = '';
+  };
+
+  const handleDeleteAccount = async () => {
+    if (confirmDelete !== 'XOA TAI KHOAN') {
+      pushToast('error', 'Vui lòng nhập chính xác "XOA TAI KHOAN" để xác nhận.');
+      return;
+    }
+    setDeleting(true);
+    try {
+      await deleteAccountAndData();
+    } catch {
+      pushToast('error', 'Không thể xóa tài khoản ngay (có thể cần đăng nhập lại gần đây).');
+      setDeleting(false);
+    }
   };
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      {/* User Profile & Goals */}
-      <form
-        onSubmit={handleProfileSave}
-        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
-      >
-        <h2 className="text-base font-semibold">Hồ sơ cá nhân & Mục tiêu mặc định</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Cài đặt & Quyền riêng tư
+        </h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Quản lý hồ sơ, quyền truy cập của LUMI AI, sao lưu dữ liệu và bảo mật tài khoản.
+        </p>
+      </div>
+
+      {/* Profile */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Hồ sơ tài khoản</h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label htmlFor="pf-name" className="block text-xs text-slate-500 mb-1">
-              Tên hiển thị *
-            </label>
+            <label className="mb-1 block text-xs text-slate-500">Tên hiển thị</label>
             <input
-              id="pf-name"
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
           </div>
           <div>
-            <label htmlFor="pf-email" className="block text-xs text-slate-500 mb-1">
-              Email cá nhân
-            </label>
+            <label className="mb-1 block text-xs text-slate-500">Email đã xác minh</label>
             <input
-              id="pf-email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="pf-wake" className="block text-xs text-slate-500 mb-1">
-              Giờ thức dậy mặc định
-            </label>
-            <input
-              id="pf-wake"
-              type="time"
-              value={wakeTime}
-              onChange={(e) => setWakeTime(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono"
-            />
-          </div>
-          <div>
-            <label htmlFor="pf-sleep" className="block text-xs text-slate-500 mb-1">
-              Giờ đi ngủ mặc định
-            </label>
-            <input
-              id="pf-sleep"
-              type="time"
-              value={sleepTime}
-              onChange={(e) => setSleepTime(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono"
-            />
-          </div>
-          <div>
-            <label htmlFor="pf-wgoal" className="block text-xs text-slate-500 mb-1">
-              Mục tiêu học tập mỗi tuần (giờ)
-            </label>
-            <input
-              id="pf-wgoal"
-              type="number"
-              min={1}
-              value={weeklyGoal}
-              onChange={(e) => setWeeklyGoal(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono"
-            />
-          </div>
-          <div>
-            <label htmlFor="pf-mgoal" className="block text-xs text-slate-500 mb-1">
-              Mục tiêu học tập mỗi tháng (giờ)
-            </label>
-            <input
-              id="pf-mgoal"
-              type="number"
-              min={1}
-              value={monthlyGoal}
-              onChange={(e) => setMonthlyGoal(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono"
+              disabled
+              value={account?.email || state.profile.email}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-950/60"
             />
           </div>
         </div>
-        <div className="flex items-center justify-between pt-2">
-          <p className="text-xs text-slate-500">
-            Múi giờ: {state.profile.timezone} · Tiền tệ: {state.profile.currency}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Vai trò: <strong className="font-mono">{account?.role || 'user'}</strong> • Hạn mức AI: <strong className="font-mono">{account?.dailyAiUsed ?? 0}/{account?.dailyAiLimit ?? 60}</strong> lượt hôm nay
           </p>
           <button
-            type="submit"
-            className="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800 cursor-pointer"
+            onClick={saveProfile}
+            className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
           >
             Lưu hồ sơ
           </button>
         </div>
-      </form>
+      </section>
 
-      {/* Appearance & Notifications */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-        <h2 className="text-base font-semibold">Giao diện & Nhắc nhở</h2>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2 border-b border-slate-100 dark:border-slate-800">
-          <div>
-            <p className="text-sm font-medium">Chế độ hiển thị (Sáng / Tối)</p>
-            <p className="text-xs text-slate-500">
-              Đang sử dụng: {state.profile.theme === 'dark' ? 'Chế độ tối' : 'Chế độ sáng'}
-            </p>
-          </div>
-          <div className="inline-flex p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
-            {(['light', 'dark'] as const).map((th) => (
-              <button
-                key={th}
-                type="button"
-                onClick={() => onUpdateProfile({ ...state.profile, theme: th })}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
-                  state.profile.theme === th
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-500'
-                }`}
-              >
-                {th === 'light' ? 'Sáng' : 'Tối'}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2 border-b border-slate-100 dark:border-slate-800">
-          <div>
-            <p className="text-sm font-medium">Thông báo trình duyệt (Web Notifications)</p>
-            <p className="text-xs text-slate-500">
-              Nhận thông báo khi lịch học, công việc hoặc ngân sách chạm ngưỡng cảnh báo
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleToggleBrowserNotifications()}
-            className={`px-3.5 py-2 rounded-lg text-xs font-medium border cursor-pointer ${
-              state.profile.browserNotifications
-                ? 'bg-teal-700 text-white border-teal-700'
-                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-            }`}
-          >
-            {state.profile.browserNotifications ? 'Đang bật' : 'Bật thông báo trình duyệt'}
-          </button>
-        </div>
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-          <div>
-            <p className="text-sm font-medium">Cài đặt ứng dụng (PWA)</p>
-            <p className="text-xs text-slate-500">
-              Sử dụng như ứng dụng độc lập trên điện thoại hoặc máy tính
-            </p>
-          </div>
-          <PWAInstallButton variant="full" />
+      {/* AI Permissions */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+          Quyền đọc dữ liệu của LUMI AI
+        </h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 text-xs">
+          {([
+            ['routine', 'Sinh hoạt'],
+            ['finance', 'Tài chính'],
+            ['study', 'Học tập'],
+            ['todos', 'Công việc'],
+            ['notes', 'Ghi chú'],
+            ['plans', 'Kế hoạch'],
+            ['allowMemory', 'Bộ nhớ AI'],
+            ['allowToolProposals', 'Đề xuất hành động'],
+          ] as const).map(([key, label]) => (
+            <label
+              key={key}
+              className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800"
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(state.lumi.permissions[key])}
+                onChange={() =>
+                  updateState((prev) => ({
+                    ...prev,
+                    lumi: {
+                      ...prev.lumi,
+                      permissions: {
+                        ...prev.lumi.permissions,
+                        [key]: !prev.lumi.permissions[key],
+                      },
+                    },
+                  }))
+                }
+              />
+              <span>{label}</span>
+            </label>
+          ))}
         </div>
       </section>
 
-      {/* Backup, Restore & Sample Data Control */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-        <h2 className="text-base font-semibold">Sao lưu, Khôi phục & Dữ liệu mẫu</h2>
-        <div className="flex flex-wrap gap-3">
+      {/* Backup & Sample data */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+          <Database className="h-4 w-4 text-teal-700" />
+          Sao lưu & Dữ liệu mẫu
+        </h2>
+        <div className="flex flex-wrap gap-2">
           <button
-            type="button"
-            onClick={handleExportJSON}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            onClick={exportBackup}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
           >
-            <Download className="w-4 h-4" /> Sao lưu toàn bộ dữ liệu (JSON)
+            <Download className="h-3.5 w-3.5" />
+            Xuất sao lưu JSON
           </button>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+            <Upload className="h-3.5 w-3.5" />
+            Khôi phục từ JSON
+            <input
+              type="file"
+              accept=".json"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) importBackup(f);
+              }}
+            />
+          </label>
+          <button
+            onClick={() => void onResetSample('restore_sample')}
+            className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            Nạp dữ liệu mẫu để thử
+          </button>
+          <button
+            onClick={() => void onResetSample('clear_sample')}
+            className="rounded-lg border border-amber-300 px-3.5 py-2 text-xs font-medium text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300"
+          >
+            Xóa dữ liệu mẫu
+          </button>
+        </div>
+      </section>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            <Upload className="w-4 h-4" /> Khôi phục từ tệp JSON
+      {/* Support & Legal */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+          Pháp lý & Hỗ trợ
+        </h2>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <button onClick={() => onOpenLegalTab('help')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 hover:border-teal-600 dark:border-slate-700">
+            <HelpCircle className="h-3.5 w-3.5" /> Trung tâm hướng dẫn
           </button>
+          <button onClick={() => onOpenLegalTab('privacy')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 hover:border-teal-600 dark:border-slate-700">
+            <ShieldCheck className="h-3.5 w-3.5" /> Chính sách bảo mật
+          </button>
+          <button onClick={() => onOpenLegalTab('terms')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 hover:border-teal-600 dark:border-slate-700">
+            <FileText className="h-3.5 w-3.5" /> Điều khoản sử dụng
+          </button>
+        </div>
+      </section>
+
+      {/* Account deletion */}
+      <section className="rounded-xl border border-rose-200 bg-rose-50/50 p-5 space-y-3 dark:border-rose-900/60 dark:bg-rose-950/30">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-rose-800 dark:text-rose-300">
+          <Trash2 className="h-4 w-4" />
+          Xóa vĩnh viễn tài khoản & dữ liệu
+        </h2>
+        <p className="text-xs text-rose-700/90 dark:text-rose-300/80">
+          Hành động này không thể hoàn tác. Nhập chính xác <strong className="font-mono">XOA TAI KHOAN</strong> để xác nhận xóa toàn bộ dữ liệu đám mây và đăng xuất.
+        </p>
+        <div className="flex flex-wrap gap-2">
           <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json"
-            className="hidden"
-            onChange={handleImportJSON}
+            value={confirmDelete}
+            onChange={(e) => setConfirmDelete(e.target.value)}
+            placeholder="Nhập: XOA TAI KHOAN"
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs dark:border-rose-800 dark:bg-slate-950"
           />
-
           <button
-            type="button"
-            onClick={() => onResetSample('clear_sample')}
-            className="inline-flex items-center gap-2 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-400 px-4 py-2 text-xs font-medium hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+            disabled={deleting}
+            onClick={() => void handleDeleteAccount()}
+            className="rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
           >
-            <Trash2 className="w-4 h-4" /> Xóa dữ liệu mẫu
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onResetSample('restore_sample')}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" /> Khôi phục dữ liệu mẫu
+            {deleting ? 'Đang xóa...' : 'Xóa tài khoản'}
           </button>
         </div>
       </section>

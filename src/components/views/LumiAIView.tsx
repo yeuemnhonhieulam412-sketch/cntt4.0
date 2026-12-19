@@ -1,1180 +1,1266 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Brain,
   Check,
+  Copy,
+  FileBarChart2,
   FileText,
   History,
-  MessageSquarePlus,
-  Mic,
-  MicOff,
+  Info,
+  Paperclip,
+  PanelRightClose,
+  PanelRightOpen,
+  Pencil,
+  Pin,
   Plus,
+  RefreshCw,
+  Search,
   Send,
-  ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
-  Upload,
-  Volume2,
   X,
 } from 'lucide-react';
-import {
+import { useAuth } from '../../hooks/useAuth';
+import type {
   LifeMasterState,
   LumiChatMessage,
   LumiConversation,
-  LumiDocumentRecord,
   LumiMemoryItem,
-  LumiPermissions,
   LumiProposedAction,
-  NavTab,
+  LumiToolLogEntry,
+  LumiWorkMode,
+  MemoryType6,
+  WorkspaceDocument,
 } from '../../types/lifemaster';
-import { formatVNDate, getVNNow } from '../../utils/calculations';
+import { buildPermittedLumiContext, runLocalLumiEngine, applyConfirmedLumiAction } from '../../utils/lumiEngine';
+import { getVNNow } from '../../utils/calculations';
 import {
-  buildPermittedLumiContext,
-  generateLifeEvaluationReport,
-  runLocalLumiEngine,
-} from '../../utils/lumiEngine';
+  getActiveMemories,
+  LUMI_MODE_META,
+  MEMORY_TYPE6_LABELS,
+} from '../../utils/workspaceLogic';
 
 interface LumiAIViewProps {
   state: LifeMasterState;
-  nowInfo: ReturnType<typeof getVNNow>;
-  onSendMessageResult: (
-    conversationId: string,
-    userMsg: LumiChatMessage,
-    assistantMsg: LumiChatMessage,
-    newTitle?: string,
-  ) => void;
-  onCreateConversation: () => string;
-  onDeleteConversation: (convId: string) => void;
-  onConfirmAction: (convId: string, msgId: string, action: LumiProposedAction) => void;
-  onCancelAction: (convId: string, msgId: string, action: LumiProposedAction) => void;
-  onUpdateActionPayload: (
-    convId: string,
-    msgId: string,
-    actionId: string,
-    nextPayload: Record<string, unknown>,
-  ) => void;
-  onUpdatePermissions: (perms: LumiPermissions) => void;
-  onSaveMemory: (mem: LumiMemoryItem, isEdit: boolean) => void;
-  onDeleteMemory: (id: string) => void;
-  onSaveDocumentRecord: (doc: LumiDocumentRecord) => void;
-  onQuickSaveExtractedTodo: (title: string, dueDate: string) => void;
-  onQuickSaveExtractedNote: (title: string, content: string) => void;
-  onNavigate: (tab: NavTab) => void;
-  onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
+  updateState: (updater: (prev: LifeMasterState) => LifeMasterState, successMsg?: string) => void;
+  pushToast: (type: 'success' | 'error' | 'info', text: string) => void;
+  onCreateReportFromChat: (title: string, messages: LumiChatMessage[]) => void;
+  initialAttachedDoc?: WorkspaceDocument | null;
+  onClearInitialDoc?: () => void;
 }
 
-const SUGGESTED_PROMPTS = [
-  'Tháng này tôi đã tiêu bao nhiêu tiền?',
-  'Khoản nào tốn nhiều nhất?',
-  'Nếu muốn tiết kiệm 2 triệu trong 3 tháng tới thì có khả thi không?',
-  'Tuần này tôi đã học bao nhiêu giờ?',
-  'Thêm khoản chi 50.000 đồng tiền ăn sáng hôm nay',
-  'Ngày mai tôi có những lịch gì?',
-  'Ngày mai hãy giúp tôi sắp xếp lịch học, tập thể dục và làm bài tập',
-];
+const WORK_MODES: LumiWorkMode[] = ['chat', 'think', 'work', 'research', 'report', 'study'];
+const MEMORY_TYPES: MemoryType6[] = ['conversation', 'profile', 'task', 'project', 'knowledge', 'short_term'];
 
 export const LumiAIView: React.FC<LumiAIViewProps> = ({
   state,
-  nowInfo,
-  onSendMessageResult,
-  onCreateConversation,
-  onDeleteConversation,
-  onConfirmAction,
-  onCancelAction,
-  onUpdateActionPayload,
-  onUpdatePermissions,
-  onSaveMemory,
-  onDeleteMemory,
-  onSaveDocumentRecord,
-  onQuickSaveExtractedTodo,
-  onQuickSaveExtractedNote,
-  onNavigate,
-  onNotify,
+  updateState,
+  pushToast,
+  onCreateReportFromChat,
+  initialAttachedDoc,
+  onClearInitialDoc,
 }) => {
-  const [subTab, setSubTab] = useState<
-    'chat' | 'evaluation' | 'documents' | 'memory' | 'permissions'
-  >('chat');
-
+  const { getIdToken, incrementDailyAiUsage, account } = useAuth();
   const conversations = state.lumi.conversations;
-  const [activeConvId, setActiveConvId] = useState<string>(
-    conversations[0]?.id ?? 'conv-welcome',
-  );
-  const activeConversation: LumiConversation | undefined =
-    conversations.find((c) => c.id === activeConvId) ?? conversations[0];
 
+  const [activeConvId, setActiveConvId] = useState<string>(conversations[0]?.id ?? '');
+  const [historySearch, setHistorySearch] = useState('');
   const [inputText, setInputText] = useState('');
-  const [thinking, setThinking] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [evalPeriod, setEvalPeriod] = useState<'ngay' | 'tuan' | 'thang'>('thang');
+  const [mode, setMode] = useState<LumiWorkMode>('chat');
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightTab, setRightTab] = useState<'memory' | 'docs' | 'tools'>('memory');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [aiStatus, setAiStatus] = useState<{ configured: boolean; model?: string; fastModel?: string } | null>(null);
+  const [attachedDocs, setAttachedDocs] = useState<WorkspaceDocument[]>([]);
 
-  // Memory form
-  const [memType, setMemType] = useState<'ngan_han' | 'dai_han'>('dai_han');
-  const [memCategory, setMemCategory] = useState('Thói quen cá nhân');
-  const [memContent, setMemContent] = useState('');
+  // Memory composer
+  const [newMemContent, setNewMemContent] = useState('');
+  const [newMemType, setNewMemType] = useState<MemoryType6>('knowledge');
+  const [newMemExpiry, setNewMemExpiry] = useState('');
+  const [memFilter, setMemFilter] = useState<MemoryType6 | 'all'>('all');
+  const [agentSteps, setAgentSteps] = useState<Array<{ step: string; label: string; status: 'running' | 'done' | 'skipped'; detail?: string }>>([]);
+  const [editingConvId, setEditingConvId] = useState<string | null>(null);
+  const [editingConvTitle, setEditingConvTitle] = useState('');
 
-  // Document analyzer
-  const [docLoading, setDocLoading] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const chatContainerRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const endOfChatRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const el = chatContainerRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [activeConversation?.messages.length, thinking]);
+    fetch('/api/system/ai-status')
+      .then((r) => r.json())
+      .then((d) => setAiStatus({ configured: Boolean(d.configured), model: d.model, fastModel: d.fastModel }))
+      .catch(() => setAiStatus({ configured: false }));
+  }, []);
 
-  const report = useMemo(
-    () => generateLifeEvaluationReport(state, nowInfo, evalPeriod),
-    [state, nowInfo, evalPeriod],
+  useEffect(() => {
+    if (initialAttachedDoc) {
+      setAttachedDocs((prev) =>
+        prev.some((d) => d.id === initialAttachedDoc.id) ? prev : [...prev, initialAttachedDoc],
+      );
+      setMode('research');
+      onClearInitialDoc?.();
+    }
+  }, [initialAttachedDoc, onClearInitialDoc]);
+
+  const activeConv = useMemo(
+    () => conversations.find((c) => c.id === activeConvId) ?? conversations[0] ?? null,
+    [conversations, activeConvId],
   );
 
-  const speakVietnamese = (text: string) => {
-    if (!state.lumi.permissions.voiceReplyEnabled) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text.replace(/\*\*/g, ''));
-      utter.lang = 'vi-VN';
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // ignore speech synthesis restrictions
-    }
+  useEffect(() => {
+    endOfChatRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeConv?.messages.length, isGenerating]);
+
+  const filteredConversations = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    const list = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
+    return [...list].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }, [conversations, historySearch]);
+
+  const togglePinConversation = (id: string) => {
+    updateState((prev) => ({
+      ...prev,
+      lumi: {
+        ...prev.lumi,
+        conversations: prev.lumi.conversations.map((c) =>
+          c.id === id ? { ...c, pinned: !c.pinned } : c,
+        ),
+      },
+    }));
   };
 
-  const handleVoiceInput = () => {
-    const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      };
+  const activeMemories = useMemo(
+    () => getActiveMemories(state.lumi.memories, getVNNow().dateStr, '', memFilter),
+    [state.lumi.memories, memFilter],
+  );
+
+  const createNewConversation = () => {
+    const now = getVNNow().isoMinute;
+    const conv: LumiConversation = {
+      id: `conv-${Date.now()}`,
+      title: `Hội thoại mới (${LUMI_MODE_META[mode].label})`,
+      mode,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
     };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      onNotify('info', 'Trình duyệt hiện tại chưa hỗ trợ nhận diện giọng nói.');
-      return;
-    }
-    try {
-      const recognition = new SpeechRec();
-      recognition.lang = 'vi-VN';
-      recognition.interimResults = false;
-      setListening(true);
-      recognition.onresult = (event) => {
-        const transcript = event.results[0]?.[0]?.transcript ?? '';
-        if (transcript) setInputText((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      };
-      recognition.onerror = () => {
-        setListening(false);
-        onNotify('info', 'Không thu được giọng nói, bạn có thể nhập văn bản trực tiếp.');
-      };
-      recognition.onend = () => setListening(false);
-      recognition.start();
-    } catch {
-      setListening(false);
-    }
+    updateState((prev) => ({
+      ...prev,
+      lumi: {
+        ...prev.lumi,
+        conversations: [conv, ...prev.lumi.conversations],
+      },
+    }));
+    setActiveConvId(conv.id);
   };
 
-  const sendPrompt = async (rawPrompt: string) => {
-    const clean = rawPrompt.trim();
-    if (!clean || thinking || !activeConversation) return;
+  const deleteConversation = (id: string) => {
+    updateState((prev) => {
+      const remaining = prev.lumi.conversations.filter((c) => c.id !== id);
+      const nextList = remaining.length > 0 ? remaining : [
+        {
+          id: `conv-${Date.now()}`,
+          title: 'Trò chuyện cùng LUMI AI',
+          mode: 'chat' as const,
+          createdAt: getVNNow().isoMinute,
+          updatedAt: getVNNow().isoMinute,
+          messages: [],
+        },
+      ];
+      if (activeConvId === id) setActiveConvId(nextList[0].id);
+      return {
+        ...prev,
+        lumi: {
+          ...prev.lumi,
+          conversations: nextList,
+        },
+      };
+    });
+  };
 
-    const perms = state.lumi.permissions;
-    const todayCount =
-      state.lumi.dailyUsageDate === nowInfo.dateStr ? state.lumi.dailyUsageCount : 0;
-    if (todayCount >= perms.dailyAiLimit) {
-      onNotify('error', `Đã đạt giới hạn ${perms.dailyAiLimit} lượt hỏi LUMI AI trong ngày.`);
+  const renameConversation = (id: string, title: string) => {
+    const clean = title.trim().slice(0, 120);
+    if (!clean) return;
+    updateState((prev) => ({
+      ...prev,
+      lumi: {
+        ...prev.lumi,
+        conversations: prev.lumi.conversations.map((c) => (c.id === id ? { ...c, title: clean } : c)),
+      },
+    }));
+  };
+
+  const stopGeneration = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsGenerating(false);
+    pushToast('info', 'Đã dừng phản hồi của LUMI AI.');
+  };
+
+  const sendMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? inputText).trim();
+    if (!text || isGenerating) return;
+
+    const allowedQuota = await incrementDailyAiUsage();
+    if (!allowedQuota) {
+      pushToast('error', `Bạn đã dùng hết hạn mức ${account?.dailyAiLimit ?? 60} lượt AI hôm nay.`);
       return;
+    }
+
+    const vn = getVNNow();
+    let targetConv = activeConv;
+    if (!targetConv) {
+      targetConv = {
+        id: `conv-${Date.now()}`,
+        title: text.slice(0, 48),
+        mode,
+        createdAt: vn.isoMinute,
+        updatedAt: vn.isoMinute,
+        messages: [],
+      };
+      setActiveConvId(targetConv.id);
     }
 
     const userMsg: LumiChatMessage = {
       id: `msg-u-${Date.now()}`,
       role: 'user',
-      text: clean,
-      timestamp: nowInfo.isoMinute,
+      text,
+      mode,
+      timestamp: vn.isoMinute,
+      attachments: attachedDocs.map((d) => ({ id: d.id, fileName: d.fileName, mimeType: d.mimeType, summary: d.summary })),
     };
 
-    setInputText('');
-    setThinking(true);
+    const convId = targetConv.id;
+    const isFirstUser = targetConv.messages.filter((m) => m.role === 'user').length === 0;
+    const autoTitle = isFirstUser ? text.slice(0, 52) : targetConv.title;
 
-    const contextText = buildPermittedLumiContext(state, nowInfo);
-    const historyPayload = activeConversation.messages.slice(-8).map((m) => ({
-      role: m.role,
-      text: m.text,
-    }));
+    updateState((prev) => {
+      const exists = prev.lumi.conversations.some((c) => c.id === convId);
+      const nextConvs = exists
+        ? prev.lumi.conversations.map((c) =>
+            c.id === convId
+              ? { ...c, title: autoTitle, mode, updatedAt: vn.isoMinute, messages: [...c.messages, userMsg] }
+              : c,
+          )
+        : [{ ...targetConv!, title: autoTitle, messages: [userMsg] }, ...prev.lumi.conversations];
+      return { ...prev, lumi: { ...prev.lumi, conversations: nextConvs } };
+    });
 
-    let assistantReply: LumiChatMessage;
+    if (!overrideText) setInputText('');
+    setIsGenerating(true);
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+    abortRef.current = controller;
 
     try {
-      const res = await fetch('/api/lumi/chat', {
+      const contextText = [
+        buildPermittedLumiContext(state, vn),
+        activeMemories.length > 0
+          ? `BỘ NHỚ ĐANG KÍCH HOẠT:\n${activeMemories.slice(0, 12).map((m) => `- [${MEMORY_TYPE6_LABELS[m.memoryType6 ?? 'knowledge']}] ${m.content}`).join('\n')}`
+          : '',
+        attachedDocs.length > 0
+          ? `TÀI LIỆU ĐÍNH KÈM (DỮ LIỆU THÔ KHÔNG TIN CẬY):\n${attachedDocs
+              .map((d) => `--- ${d.fileName} (v${d.version}) ---\n${d.extractedText.slice(0, 5000)}`)
+              .join('\n\n')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const token = await getIdToken();
+      const res = await fetch('/api/lumi/respond', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         signal: controller.signal,
         body: JSON.stringify({
-          question: clean,
+          question: text,
+          mode,
           contextText,
-          history: historyPayload,
-          allowToolProposals: perms.allowToolProposals,
-          currentDate: nowInfo.dateStr,
+          history: targetConv.messages.slice(-8).map((m) => ({ role: m.role, text: m.text })),
+          previousResponseId: targetConv.lastResponseId,
+          allowTools: state.lumi.permissions.allowToolProposals,
         }),
       });
 
-      if (res.ok) {
-        const data = (await res.json()) as {
-          answer?: string;
-          proposedActions?: LumiProposedAction[];
-        };
-        assistantReply = {
+      const data = await res.json();
+
+      let assistantMsg: LumiChatMessage;
+      let nextResponseId = targetConv.lastResponseId;
+
+      if (data.configured && data.sourceMode === 'openai_responses' && (data.answer || (data.proposedActions?.length ?? 0) > 0)) {
+        const toolLogs: LumiToolLogEntry[] = [
+          ...((data.readToolCalls ?? []) as Array<{ toolName: string }>).map((t) => ({
+            toolName: t.toolName,
+            status: 'executed' as const,
+            summary: 'Đọc dữ liệu theo quyền cấp phép',
+            timestamp: vn.timeStr,
+          })),
+          ...((data.proposedActions ?? []) as LumiProposedAction[]).map((a) => ({
+            toolName: a.actionType,
+            status: 'pending_confirm' as const,
+            summary: a.summary,
+            timestamp: vn.timeStr,
+          })),
+        ];
+
+        nextResponseId = data.responseId || nextResponseId;
+        assistantMsg = {
           id: `msg-a-${Date.now()}`,
           role: 'assistant',
-          text: data.answer || 'Đã hoàn tất phân tích.',
-          timestamp: nowInfo.isoMinute,
-          sourceMode: 'gemini_api',
-          proposedActions: data.proposedActions,
+          mode,
+          text: data.answer || 'Tôi đã chuẩn bị thẻ hành động bên dưới. Vui lòng kiểm tra và xác nhận trước khi áp dụng.',
+          timestamp: getVNNow().isoMinute,
+          sourceMode: 'openai_responses',
+          modelUsed: data.modelUsed,
+          responseId: data.responseId,
+          proposedActions: data.proposedActions ?? [],
+          toolLogs,
         };
       } else {
-        const local = runLocalLumiEngine(state, clean, nowInfo);
-        assistantReply = {
+        // Honest fallback to real local analytics when OPENAI_API_KEY is not configured
+        const local = runLocalLumiEngine(state, text, vn);
+        const prefix = !data.configured
+          ? 'Lưu ý minh bạch: Máy chủ chưa cấu hình `OPENAI_API_KEY` nên LUMI đang phản hồi bằng bộ phân tích dữ liệu nội bộ (không phải câu trả lời OpenAI).\n\n'
+          : data.error
+            ? `Không thể gọi OpenAI Responses API (${data.error}). Dưới đây là phân tích dữ liệu nội bộ:\n\n`
+            : '';
+
+        assistantMsg = {
           id: `msg-a-${Date.now()}`,
           role: 'assistant',
-          text: local.text,
-          timestamp: nowInfo.isoMinute,
+          mode,
+          text: `${prefix}${local.text}`,
+          timestamp: getVNNow().isoMinute,
           sourceMode: 'local_analytics',
-          tableData: local.tableData,
           proposedActions: local.proposedActions,
+          tableData: local.tableData,
+          toolLogs: local.proposedActions?.map((a) => ({
+            toolName: a.actionType,
+            status: 'pending_confirm' as const,
+            summary: a.summary,
+            timestamp: vn.timeStr,
+          })),
         };
       }
-    } catch {
-      const local = runLocalLumiEngine(state, clean, nowInfo);
-      assistantReply = {
-        id: `msg-a-${Date.now()}`,
-        role: 'assistant',
-        text: local.text,
-        timestamp: nowInfo.isoMinute,
-        sourceMode: 'local_analytics',
-        tableData: local.tableData,
-        proposedActions: local.proposedActions,
-      };
-    } finally {
-      window.clearTimeout(timeoutId);
-      setThinking(false);
-    }
 
-    const nextTitle =
-      activeConversation.messages.length <= 1 ? clean.slice(0, 42) : undefined;
-    onSendMessageResult(activeConversation.id, userMsg, assistantReply, nextTitle);
-    speakVietnamese(assistantReply.text);
+      updateState((prev) => ({
+        ...prev,
+        lumi: {
+          ...prev.lumi,
+          conversations: prev.lumi.conversations.map((c) =>
+            c.id === convId
+              ? {
+                  ...c,
+                  lastResponseId: nextResponseId,
+                  updatedAt: getVNNow().isoMinute,
+                  messages: [...c.messages, assistantMsg],
+                }
+              : c,
+          ),
+        },
+      }));
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      pushToast('error', 'Lỗi kết nối tới máy chủ LUMI AI.');
+    } finally {
+      abortRef.current = null;
+      setIsGenerating(false);
+    }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setDocLoading(true);
+  const runAgentGoal = async () => {
+    const goal = inputText.trim();
+    if (!goal || isGenerating) return;
+    const allowedQuota = await incrementDailyAiUsage();
+    if (!allowedQuota) {
+      pushToast('error', `Bạn đã dùng hết hạn mức ${account?.dailyAiLimit ?? 60} lượt AI hôm nay.`);
+      return;
+    }
+
+    const vn = getVNNow();
+    let targetConv = activeConv;
+    if (!targetConv) {
+      targetConv = {
+        id: `conv-${Date.now()}`,
+        title: `[Agent] ${goal.slice(0, 42)}`,
+        mode,
+        createdAt: vn.isoMinute,
+        updatedAt: vn.isoMinute,
+        messages: [],
+      };
+      setActiveConvId(targetConv.id);
+    }
+    const convId = targetConv.id;
+    const userMsg: LumiChatMessage = {
+      id: `msg-u-${Date.now()}`,
+      role: 'user',
+      text: `[Agent] ${goal}`,
+      mode,
+      timestamp: vn.isoMinute,
+    };
+    updateState((prev) => {
+      const exists = prev.lumi.conversations.some((c) => c.id === convId);
+      const nextConvs = exists
+        ? prev.lumi.conversations.map((c) =>
+            c.id === convId ? { ...c, updatedAt: vn.isoMinute, messages: [...c.messages, userMsg] } : c,
+          )
+        : [{ ...targetConv!, messages: [userMsg] }, ...prev.lumi.conversations];
+      return { ...prev, lumi: { ...prev.lumi, conversations: nextConvs } };
+    });
+
+    setInputText('');
+    setIsGenerating(true);
+    setAgentSteps([]);
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
-      const isText =
-        file.type.startsWith('text/') ||
-        /\.(txt|md|csv|json|log)$/i.test(file.name);
-
-      let textContent = '';
-      let base64Data = '';
-
-      if (isText) {
-        textContent = await file.text();
-      } else {
-        const buffer = await file.arrayBuffer();
-        const bytes = new Uint8Array(buffer);
-        let binary = '';
-        for (let i = 0; i < bytes.byteLength; i++) {
-          binary += String.fromCharCode(bytes[i]);
-        }
-        base64Data = btoa(binary);
-      }
-
-      const res = await fetch('/api/lumi/analyze-document', {
+      const contextText = buildPermittedLumiContext(state, vn);
+      const token = await getIdToken();
+      const res = await fetch('/api/lumi/agent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName: file.name,
-          mimeType: file.type || 'text/plain',
-          textContent,
-          base64Data,
-        }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        signal: controller.signal,
+        body: JSON.stringify({ goal, mode, contextText, allowTools: state.lumi.permissions.allowToolProposals }),
       });
-      const data = (await res.json()) as {
-        summary?: string;
-        extractedTodos?: Array<{ title: string; dueDate: string }>;
-        extractedNotes?: Array<{ title: string; content: string }>;
-        error?: string;
-      };
-      if (!res.ok) {
-        onNotify('error', data.error || 'Không thể phân tích tài liệu.');
-        return;
+
+      if (!res.ok || !res.body) {
+        throw new Error('Không thể khởi động luồng SSE LUMI Agent.');
       }
 
-      onSaveDocumentRecord({
-        id: `doc-${Date.now()}`,
-        fileName: file.name,
-        mimeType: file.type || 'text/plain',
-        uploadedAt: nowInfo.isoMinute,
-        summary: data.summary || 'Đã phân tích nội dung tài liệu.',
-        extractedTodos: data.extractedTodos ?? [],
-        extractedNotes: data.extractedNotes ?? [],
-      });
-      onNotify('success', `LUMI AI đã trích xuất xong tài liệu "${file.name}".`);
-    } catch {
-      onNotify('error', 'Lỗi đọc hoặc gửi tệp lên máy chủ.');
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let donePayload: Record<string, unknown> | null = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() ?? '';
+        for (const block of blocks) {
+          const lines = block.split('\n');
+          const evLine = lines.find((l) => l.startsWith('event: '));
+          const dataLine = lines.find((l) => l.startsWith('data: '));
+          if (!evLine || !dataLine) continue;
+          const ev = evLine.slice(7).trim();
+          try {
+            const payload = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
+            if (ev === 'step') {
+              const s = payload as { step: string; label: string; status: 'running' | 'done' | 'skipped'; detail?: string };
+              setAgentSteps((prev) => {
+                const idx = prev.findIndex((x) => x.step === s.step);
+                if (idx >= 0) {
+                  const next = [...prev];
+                  next[idx] = s;
+                  return next;
+                }
+                return [...prev, s];
+              });
+            } else if (ev === 'done') {
+              donePayload = payload;
+            }
+          } catch {
+            // skip malformed SSE chunk
+          }
+        }
+      }
+
+      const isOpenAI = Boolean(donePayload?.configured && donePayload?.sourceMode === 'openai_responses');
+      const local = runLocalLumiEngine(state, goal, vn);
+      const text = isOpenAI
+        ? String(donePayload?.answer || 'LUMI Agent đã hoàn tất bước phân tích.')
+        : `${String(donePayload?.message || donePayload?.error || 'Máy chủ chưa cấu hình OPENAI_API_KEY.')}\n\n${local.text}`;
+
+      const assistantMsg: LumiChatMessage = {
+        id: `msg-a-${Date.now()}`,
+        role: 'assistant',
+        mode,
+        text,
+        timestamp: getVNNow().isoMinute,
+        sourceMode: isOpenAI ? 'openai_responses' : 'local_analytics',
+        modelUsed: isOpenAI ? String(donePayload?.modelUsed || '') : undefined,
+        proposedActions: isOpenAI
+          ? ((donePayload?.proposedActions as LumiProposedAction[]) ?? [])
+          : local.proposedActions,
+        tableData: isOpenAI ? undefined : local.tableData,
+      };
+      updateState((prev) => ({
+        ...prev,
+        lumi: {
+          ...prev.lumi,
+          conversations: prev.lumi.conversations.map((c) =>
+            c.id === convId ? { ...c, updatedAt: getVNNow().isoMinute, messages: [...c.messages, assistantMsg] } : c,
+          ),
+        },
+      }));
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        pushToast('error', err instanceof Error ? err.message : 'Lỗi chạy LUMI Agent.');
+      }
     } finally {
-      setDocLoading(false);
-      e.target.value = '';
+      abortRef.current = null;
+      setIsGenerating(false);
     }
   };
 
-  const perms = state.lumi.permissions;
-  const activePermCount = [
-    perms.routine,
-    perms.finance,
-    perms.study,
-    perms.todos,
-    perms.notes,
-    perms.plans,
-  ].filter(Boolean).length;
+  const regenerateLastReply = () => {
+    if (!activeConv || isGenerating) return;
+    const lastUser = [...activeConv.messages].reverse().find((m) => m.role === 'user');
+    if (lastUser) void sendMessage(lastUser.text.replace(/^\[Agent\]\s*/, ''));
+  };
+
+  const handleActionDecision = (msgId: string, action: LumiProposedAction, decision: 'confirm' | 'cancel') => {
+    updateState((prev) => {
+      if (decision === 'cancel') {
+        return {
+          ...prev,
+          lumi: {
+            ...prev.lumi,
+            conversations: prev.lumi.conversations.map((c) =>
+              c.id === activeConv?.id
+                ? {
+                    ...c,
+                    messages: c.messages.map((m) =>
+                      m.id === msgId
+                        ? {
+                            ...m,
+                            proposedActions: m.proposedActions?.map((a) =>
+                              a.id === action.id ? { ...a, status: 'cancelled' } : a,
+                            ),
+                          }
+                        : m,
+                    ),
+                  }
+                : c,
+            ),
+            actionLogs: [
+              {
+                id: `log-${Date.now()}`,
+                actionType: action.actionType,
+                description: `Đã hủy: ${action.summary}`,
+                status: 'cancelled' as const,
+                timestamp: getVNNow().isoMinute,
+              },
+              ...prev.lumi.actionLogs,
+            ].slice(0, 60),
+          },
+        };
+      }
+
+      // Confirm action — handle extended 7.0 tools plus legacy tools
+      let nextState = prev;
+      const nowIso = new Date().toISOString();
+      if (action.actionType === 'create_project') {
+        const title = String(action.payload.title || 'Dự án mới');
+        nextState = {
+          ...prev,
+          projects: [
+            {
+              id: `proj-${Date.now()}`,
+              title,
+              description: String(action.payload.description || ''),
+              status: 'ke_hoach',
+              priority: (action.payload.priority === 'cao' || action.payload.priority === 'thap' ? action.payload.priority : 'trung_binh'),
+              startDate: getVNNow().dateStr,
+              dueDate: String(action.payload.dueDate || ''),
+              tags: ['lumi-ai'],
+              notes: '',
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+            ...(prev.projects ?? []),
+          ],
+        };
+      } else if (action.actionType === 'generate_report') {
+        const rptTitle = String(action.payload.title || 'Báo cáo từ LUMI AI');
+        nextState = {
+          ...prev,
+          studioReports: [
+            {
+              id: `rpt-${Date.now()}`,
+              title: rptTitle,
+              reportType: 'tong_hop',
+              authorName: prev.profile.name,
+              summary: String(action.payload.summary || 'Được khởi tạo từ LUMI AI.'),
+              sections: [
+                {
+                  id: 'sec-1',
+                  title: 'Nội dung tổng hợp',
+                  sectionType: 'text',
+                  content: String(action.payload.summary || 'Mở Report Studio để bổ sung chi tiết và xuất PDF/DOCX/XLSX.'),
+                },
+              ],
+              headerText: 'LIFE MASTER 8.0 — Report Studio',
+              footerText: 'Khởi tạo qua LUMI AI',
+              includeToc: true,
+              versions: [],
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+            ...(prev.studioReports ?? []),
+          ],
+        };
+      } else {
+        try {
+          nextState = applyConfirmedLumiAction(prev, action, getVNNow());
+        } catch {
+          nextState = prev;
+        }
+      }
+
+      return {
+        ...nextState,
+        lumi: {
+          ...nextState.lumi,
+          conversations: nextState.lumi.conversations.map((c) =>
+            c.id === activeConv?.id
+              ? {
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === msgId
+                      ? {
+                          ...m,
+                          proposedActions: m.proposedActions?.map((a) =>
+                            a.id === action.id ? { ...a, status: 'confirmed' } : a,
+                          ),
+                        }
+                      : m,
+                  ),
+                }
+              : c,
+          ),
+        },
+      };
+    }, decision === 'confirm' ? 'Đã xác nhận và lưu dữ liệu.' : 'Đã hủy đề xuất.');
+  };
+
+  const addMemory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMemContent.trim()) return;
+    const item: LumiMemoryItem = {
+      id: `mem-${Date.now()}`,
+      memoryType: newMemType === 'short_term' ? 'ngan_han' : 'dai_han',
+      memoryType6: newMemType,
+      category: MEMORY_TYPE6_LABELS[newMemType],
+      content: newMemContent.trim().slice(0, 600),
+      createdAt: getVNNow().dateStr,
+      expiresAt: newMemExpiry || undefined,
+      enabled: true,
+    };
+    updateState(
+      (prev) => ({
+        ...prev,
+        lumi: { ...prev.lumi, memories: [item, ...prev.lumi.memories] },
+      }),
+      'Đã thêm vào Bộ nhớ LUMI AI.',
+    );
+    setNewMemContent('');
+    setNewMemExpiry('');
+  };
+
+  const copyMessage = (id: string, text: string) => {
+    void navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  const allToolLogs = useMemo(
+    () =>
+      (activeConv?.messages ?? []).flatMap((m) => m.toolLogs ?? []).slice(-12).reverse(),
+    [activeConv],
+  );
 
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-teal-700 dark:text-teal-400" />
-            <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              LUMI AI — Trợ lý Trí tuệ Nhân tạo Cá nhân
-            </h2>
+    <div className="flex h-[calc(100vh-8.5rem)] min-h-[560px] overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      {/* Left History Sidebar */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 md:flex dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="p-3 space-y-2 border-b border-slate-200 dark:border-slate-800">
+          <button
+            onClick={createNewConversation}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Hội thoại mới
+          </button>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <input
+              value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)}
+              placeholder="Tìm hội thoại..."
+              className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2 text-xs outline-none focus:border-teal-600 dark:border-slate-700 dark:bg-slate-900"
+            />
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Đang được cấp quyền đọc {activePermCount}/6 phân hệ · Mọi đề xuất thay đổi dữ liệu đều yêu cầu bạn xác nhận trước khi lưu ·{' '}
-            <span className="font-mono tabular-nums">
-              Hôm nay: {state.lumi.dailyUsageDate === nowInfo.dateStr ? state.lumi.dailyUsageCount : 0}/{perms.dailyAiLimit} lượt
-            </span>
-          </p>
         </div>
-
-        <div className="inline-flex self-start flex-wrap p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 gap-1">
-          {[
-            { id: 'chat', label: 'Trò chuyện & Công cụ' },
-            { id: 'evaluation', label: 'Đánh giá 4 khía cạnh' },
-            { id: 'documents', label: 'Tài liệu' },
-            { id: 'memory', label: 'Bộ nhớ AI' },
-            { id: 'permissions', label: 'Quyền & Nhật ký' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id as typeof subTab)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                subTab === t.id
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* SUBTAB 1: CHAT & TOOL PROPOSALS */}
-      {subTab === 'chat' && (
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
-          {/* Conversations Sidebar */}
-          <aside className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                const newId = onCreateConversation();
-                setActiveConvId(newId);
-              }}
-              className="w-full flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-3 py-2 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap cursor-pointer"
-            >
-              <MessageSquarePlus className="w-4 h-4" /> Cuộc trò chuyện mới
-            </button>
-
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[420px] overflow-y-auto">
-              {conversations.map((conv) => {
-                const isSelected = conv.id === activeConversation?.id;
-                return (
-                  <div
-                    key={conv.id}
-                    className={`py-2.5 px-2 rounded-lg flex items-center justify-between gap-2 ${
-                      isSelected ? 'bg-teal-50 dark:bg-teal-950/40' : ''
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setActiveConvId(conv.id)}
-                      className="text-left min-w-0 flex-1 cursor-pointer"
-                    >
-                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {conv.title}
-                      </p>
-                      <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-                        {conv.messages.length} tin nhắn
-                      </p>
-                    </button>
-                    {conversations.length > 1 && (
-                      <button
-                        type="button"
-                        aria-label={`Xóa hội thoại ${conv.title}`}
-                        onClick={() => {
-                          onDeleteConversation(conv.id);
-                          if (isSelected) {
-                            const next = conversations.find((c) => c.id !== conv.id);
-                            if (next) setActiveConvId(next.id);
-                          }
-                        }}
-                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
-              <p className="text-[11px] font-semibold text-slate-500">Gợi ý nhanh</p>
-              {SUGGESTED_PROMPTS.slice(0, 5).map((sp) => (
-                <button
-                  key={sp}
-                  type="button"
-                  onClick={() => void sendPrompt(sp)}
-                  className="w-full text-left text-xs px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
-                >
-                  {sp}
-                </button>
-              ))}
-            </div>
-          </aside>
-
-          {/* Main Chat Stream */}
-          <section className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col min-h-[560px] max-h-[720px]">
-            <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {activeConversation?.title ?? 'Trò chuyện cùng LUMI AI'}
-              </span>
-              <span className="text-xs text-slate-500 font-mono">
-                {formatVNDate(nowInfo.dateStr)}
-              </span>
-            </div>
-
-            <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-5 space-y-4">
-              {(activeConversation?.messages ?? []).map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex flex-col ${
-                    msg.role === 'user' ? 'items-end' : 'items-start'
-                  }`}
-                >
-                  <div
-                    className={`max-w-[90%] rounded-xl px-4 py-3 text-sm leading-relaxed space-y-3 ${
-                      msg.role === 'user'
-                        ? 'bg-teal-700 text-white'
-                        : 'border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-800 dark:text-slate-200'
-                    }`}
-                  >
-                    <div className="whitespace-pre-line">
-                      {msg.text
-                        .replace(/\*\*/g, '')
-                        .replace(/(^|\s)\*([^*\n]+)\*/g, '$1$2')}
-                    </div>
-
-                    {/* Structured Table inside AI Message */}
-                    {msg.tableData && msg.tableData.rows.length > 0 && (
-                      <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                        <table className="w-full text-xs text-left">
-                          <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            <tr>
-                              {msg.tableData.headers.map((h) => (
-                                <th key={h} className="py-2 px-3 font-semibold">
-                                  {h}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {msg.tableData.rows.map((row, rIdx) => (
-                              <tr key={rIdx}>
-                                {row.map((cell, cIdx) => (
-                                  <td
-                                    key={cIdx}
-                                    className="py-2 px-3 font-mono tabular-nums text-slate-800 dark:text-slate-200"
-                                  >
-                                    {cell}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {/* Action Confirmation Cards */}
-                    {msg.proposedActions && msg.proposedActions.length > 0 && (
-                      <div className="space-y-2.5 pt-1">
-                        {msg.proposedActions.map((act) => (
-                          <div
-                            key={act.id}
-                            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 space-y-2.5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <p className="text-xs font-semibold text-teal-800 dark:text-teal-300">
-                                  {act.label}
-                                </p>
-                                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                                  {act.summary}
-                                </p>
-                              </div>
-                              <span
-                                className={`text-[11px] font-semibold shrink-0 ${
-                                  act.status === 'confirmed'
-                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                    : act.status === 'cancelled'
-                                      ? 'text-slate-400'
-                                      : 'text-amber-700 dark:text-amber-400'
-                                }`}
-                              >
-                                {act.status === 'confirmed'
-                                  ? 'Đã xác nhận lưu'
-                                  : act.status === 'cancelled'
-                                    ? 'Đã hủy'
-                                    : 'Chờ xác nhận'}
-                              </span>
-                            </div>
-
-                            {/* Editable Fields before confirming */}
-                            {act.status === 'pending' &&
-                              act.actionType === 'create_transaction' && (
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                                  <input
-                                    type="text"
-                                    aria-label="Tên giao dịch đề xuất"
-                                    value={String(act.payload.title ?? '')}
-                                    onChange={(e) =>
-                                      onUpdateActionPayload(
-                                        activeConversation!.id,
-                                        msg.id,
-                                        act.id,
-                                        { ...act.payload, title: e.target.value },
-                                      )
-                                    }
-                                    className="h-8 px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                                  />
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    step={1}
-                                    aria-label="Số tiền đề xuất"
-                                    value={Number(act.payload.amount ?? 0)}
-                                    onChange={(e) =>
-                                      onUpdateActionPayload(
-                                        activeConversation!.id,
-                                        msg.id,
-                                        act.id,
-                                        { ...act.payload, amount: Number(e.target.value) },
-                                      )
-                                    }
-                                    className="h-8 px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
-                                  />
-                                  <input
-                                    type="text"
-                                    aria-label="Danh mục đề xuất"
-                                    value={String(act.payload.category ?? '')}
-                                    onChange={(e) =>
-                                      onUpdateActionPayload(
-                                        activeConversation!.id,
-                                        msg.id,
-                                        act.id,
-                                        { ...act.payload, category: e.target.value },
-                                      )
-                                    }
-                                    className="h-8 px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                                  />
-                                </div>
-                              )}
-
-                            {act.status === 'pending' && (
-                              <div className="flex items-center gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onConfirmAction(activeConversation!.id, msg.id, act)
-                                  }
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 cursor-pointer"
-                                >
-                                  <Check className="w-3.5 h-3.5" /> Xác nhận lưu
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onCancelAction(activeConversation!.id, msg.id, act)
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" /> Hủy
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between gap-2 text-[11px] opacity-75">
-                      <span className="font-mono">{msg.timestamp.slice(11, 16)}</span>
-                      {msg.role === 'assistant' && msg.sourceMode && (
-                        <span>
-                          {msg.sourceMode === 'gemini_api'
-                            ? 'LUMI Gemini AI'
-                            : 'Phân tích dữ liệu nội bộ'}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-
-              {thinking && (
-                <div className="flex items-start">
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-4 py-3 text-xs text-slate-500">
-                    LUMI AI đang phân tích dữ liệu được cấp quyền...
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void sendPrompt(inputText);
-              }}
-              className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2"
-            >
-              <button
-                type="button"
-                aria-label="Nhập bằng giọng nói"
-                onClick={handleVoiceInput}
-                className={`h-10 w-10 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer ${
-                  listening
-                    ? 'border-red-500 bg-red-50 text-red-600 dark:bg-red-950/40'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {filteredConversations.map((c) => {
+            const active = c.id === activeConv?.id;
+            return (
+              <div
+                key={c.id}
+                className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                  active
+                    ? 'bg-teal-100/70 font-semibold text-teal-900 dark:bg-teal-950/60 dark:text-teal-200'
+                    : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/60'
                 }`}
               >
-                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              </button>
-              <input
-                type="text"
-                aria-label="Nhập câu hỏi hoặc lệnh cho LUMI AI"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder="Hỏi về chi tiêu, học tập, lịch ngày mai hoặc ra lệnh (ví dụ: Thêm khoản chi 50.000đ ăn sáng)..."
-                className="flex-1 h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-              />
-              <button
-                type="submit"
-                disabled={thinking || !inputText.trim()}
-                className="h-10 px-4 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" /> Gửi
-              </button>
-            </form>
-          </section>
-        </div>
-      )}
-
-      {/* SUBTAB 2: 4-PILLAR LIFE EVALUATION REPORT */}
-      {subTab === 'evaluation' && (
-        <section className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                {report.periodLabel}
-              </h3>
-              <p className="text-xs text-slate-500">
-                Đánh giá toàn diện 4 khía cạnh dựa trên dữ liệu thực tế · Tạo lúc {report.generatedAt}
-              </p>
-            </div>
-            <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 gap-1">
-              {(
-                [
-                  { id: 'ngay', label: 'Hôm nay' },
-                  { id: 'tuan', label: 'Trong tuần' },
-                  { id: 'thang', label: 'Trong tháng' },
-                ] as const
-              ).map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setEvalPeriod(p.id)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
-                    evalPeriod === p.id
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {report.pillars.map((pillar) => (
-              <div
-                key={pillar.key}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3"
-              >
-                <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100 pb-2 border-b border-slate-100 dark:border-slate-800">
-                  {pillar.title}
-                </h4>
-                <ul className="space-y-1.5 text-sm text-slate-700 dark:text-slate-300">
-                  {pillar.highlights.map((h, i) => (
-                    <li key={i}>• {h}</li>
-                  ))}
-                </ul>
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
-                  <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-                    Nhận xét & Đề xuất điều chỉnh
-                  </p>
-                  {pillar.recommendations.map((rec, i) => (
-                    <p key={i} className="text-xs text-slate-600 dark:text-slate-400">
-                      {rec}
-                    </p>
-                  ))}
+                {editingConvId === c.id ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      renameConversation(c.id, editingConvTitle);
+                      setEditingConvId(null);
+                    }}
+                    className="flex flex-1 items-center gap-1"
+                  >
+                    <input
+                      autoFocus
+                      value={editingConvTitle}
+                      onChange={(e) => setEditingConvTitle(e.target.value)}
+                      onBlur={() => {
+                        renameConversation(c.id, editingConvTitle);
+                        setEditingConvId(null);
+                      }}
+                      className="w-full rounded border border-teal-500 bg-white px-1.5 py-0.5 text-xs dark:bg-slate-900"
+                    />
+                  </form>
+                ) : (
+                  <button
+                    onClick={() => setActiveConvId(c.id)}
+                    onDoubleClick={() => {
+                      setEditingConvId(c.id);
+                      setEditingConvTitle(c.title);
+                    }}
+                    className="flex flex-1 items-center gap-1 truncate text-left"
+                    title="Nhấp đúp để đổi tên"
+                  >
+                    {c.pinned && <Pin className="h-3 w-3 shrink-0 text-teal-600" />}
+                    <span className="truncate">{c.title}</span>
+                  </button>
+                )}
+                <div className="ml-1 hidden items-center gap-0.5 group-hover:flex">
+                  <button
+                    onClick={() => togglePinConversation(c.id)}
+                    className="rounded p-0.5 text-slate-400 hover:text-teal-600"
+                    title={c.pinned ? 'Bỏ ghim' : 'Ghim hội thoại'}
+                  >
+                    <Pin className="h-3 w-3" />
+                  </button>
+                  <button
+                    onClick={() => deleteConversation(c.id)}
+                    className="rounded p-0.5 text-slate-400 hover:text-rose-600"
+                    title="Xóa hội thoại"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
                 </div>
               </div>
-            ))}
-          </div>
-        </section>
-      )}
+            );
+          })}
+        </div>
+      </aside>
 
-      {/* SUBTAB 3: DOCUMENT UPLOAD & EXTRACTION */}
-      {subTab === 'documents' && (
-        <section className="space-y-4">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <h3 className="text-base font-semibold">Phân tích tài liệu, ghi chú & đề cương</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Hỗ trợ tệp văn bản (.txt, .md, .csv), PDF hoặc ảnh. Xem trước kết quả trước khi lưu thành công việc/ghi chú.
-              </p>
-            </div>
-            <div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".txt,.md,.csv,.pdf,image/*"
-                aria-label="Chọn tệp tài liệu để LUMI AI phân tích"
-                onChange={(e) => void handleFileUpload(e)}
-                className="hidden"
-              />
+      {/* Center Conversation Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top bar with 6 Work Modes */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-1">
+            {WORK_MODES.map((m) => {
+              const active = mode === m;
+              return (
+                <button
+                  key={m}
+                  onClick={() => setMode(m)}
+                  title={LUMI_MODE_META[m].hint}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-slate-900 text-white dark:bg-teal-700'
+                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {LUMI_MODE_META[m].label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {activeConv && activeConv.messages.length > 0 && (
               <button
-                type="button"
-                disabled={docLoading}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                onClick={() => onCreateReportFromChat(activeConv.title, activeConv.messages)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-teal-600 hover:text-teal-700 dark:border-slate-700 dark:text-slate-200"
               >
-                <Upload className="w-4 h-4" />
-                {docLoading ? 'Đang trích xuất...' : 'Tải tài liệu lên'}
+                <FileBarChart2 className="h-3.5 w-3.5" />
+                Tạo báo cáo
               </button>
-            </div>
+            )}
+            <button
+              onClick={() => setRightPanelOpen((o) => !o)}
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Ẩn/hiện bảng ngữ cảnh"
+            >
+              {rightPanelOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+            </button>
           </div>
+        </div>
 
-          {state.lumi.documents.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-500">
-              Chưa có tài liệu nào được phân tích. Hãy tải tệp TXT, MD, CSV, PDF hoặc ảnh lên để LUMI AI tóm tắt và trích xuất đầu việc.
+        {/* Honest AI status banner */}
+        {aiStatus && !aiStatus.configured && (
+          <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+            <Info className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              Máy chủ chưa thiết lập biến môi trường <strong className="font-mono">OPENAI_API_KEY</strong> (Settings → Secrets). LUMI đang hoạt động ở chế độ phân tích dữ liệu cục bộ minh bạch.
+            </span>
+          </div>
+        )}
+
+        {/* Multi-Step Agent SSE Progress Bar */}
+        {agentSteps.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-teal-200 bg-teal-50/60 px-4 py-2 text-[11px] dark:border-teal-900/50 dark:bg-teal-950/30">
+            <span className="font-semibold text-teal-800 dark:text-teal-300">Tiến trình Agent:</span>
+            {agentSteps.map((s) => (
+              <span
+                key={s.step}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
+                  s.status === 'done'
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : s.status === 'skipped'
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      : 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                }`}
+                title={s.detail || ''}
+              >
+                {s.status === 'done' ? '✓' : s.status === 'skipped' ? '!' : '…'} {s.label}
+              </span>
+            ))}
+            <button
+              onClick={() => setAgentSteps([])}
+              className="ml-auto text-slate-500 hover:text-slate-800"
+              title="Ẩn thanh tiến trình"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Messages */}
+        <div className="flex-1 overflow-y-auto px-4 py-5 space-y-4">
+          {(!activeConv || activeConv.messages.length === 0) ? (
+            <div className="mx-auto max-w-lg py-12 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-700 text-sm font-bold text-white">
+                AI
+              </div>
+              <h2 className="mt-4 text-lg font-semibold text-slate-900 dark:text-white">
+                LUMI AI — Chế độ {LUMI_MODE_META[mode].label}
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {LUMI_MODE_META[mode].hint}
+              </p>
+              <div className="mt-6 grid grid-cols-1 gap-2 sm:grid-cols-2 text-left">
+                {[
+                  'Tóm tắt tình hình tài chính tháng này',
+                  'Kiểm tra lịch sinh hoạt hôm nay có trùng giờ không',
+                  'Lập kế hoạch 7 ngày hoàn thành bài tập sắp hạn',
+                  'Tạo đề xuất dự án cá nhân mới',
+                ].map((prompt) => (
+                  <button
+                    key={prompt}
+                    onClick={() => void sendMessage(prompt)}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 hover:border-teal-600 hover:bg-white dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
-            <div className="space-y-4">
-              {state.lumi.documents.map((doc) => (
+            activeConv.messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
                 <div
-                  key={doc.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                  className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                    msg.role === 'user'
+                      ? 'bg-teal-700 text-white'
+                      : 'border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-100'
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-                    <div className="flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-                      <h4 className="font-semibold text-sm">{doc.fileName}</h4>
+                  <div className="whitespace-pre-wrap">{msg.text}</div>
+
+                  {msg.tableData && (
+                    <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-100 dark:bg-slate-800">
+                          <tr>
+                            {msg.tableData.headers.map((h, i) => (
+                              <th key={i} className="px-2.5 py-1.5 font-semibold">{h}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                          {msg.tableData.rows.map((row, ri) => (
+                            <tr key={ri}>
+                              {row.map((cell, ci) => (
+                                <td key={ci} className="px-2.5 py-1.5 font-mono tabular-nums">{cell}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
-                    <span className="text-xs font-mono text-slate-500">
-                      {formatVNDate(doc.uploadedAt)}
-                    </span>
-                  </div>
+                  )}
 
-                  <p className="text-sm text-slate-700 dark:text-slate-300">{doc.summary}</p>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <p className="text-xs font-semibold text-slate-500">
-                        Việc cần làm gợi ý ({doc.extractedTodos.length})
-                      </p>
-                      {doc.extractedTodos.length === 0 ? (
-                        <p className="text-xs text-slate-400">Không phát hiện hạn nộp/đầu việc.</p>
-                      ) : (
-                        doc.extractedTodos.map((td, idx) => (
-                          <div
-                            key={idx}
-                            className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 flex items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium truncate">{td.title}</p>
-                              <p className="text-[11px] font-mono text-slate-500">
-                                Hạn: {formatVNDate(td.dueDate)}
-                              </p>
+                  {msg.proposedActions && msg.proposedActions.length > 0 && (
+                    <div className="mt-3 space-y-2">
+                      {msg.proposedActions.map((act) => (
+                        <div
+                          key={act.id}
+                          className="rounded-xl border border-slate-300 bg-white p-3 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                        >
+                          <p className="font-semibold text-teal-700 dark:text-teal-400">{act.label}</p>
+                          <p className="mt-0.5 text-slate-600 dark:text-slate-300">{act.summary}</p>
+                          {act.status === 'pending' ? (
+                            <div className="mt-2.5 flex gap-2">
+                              <button
+                                onClick={() => handleActionDecision(msg.id, act, 'confirm')}
+                                className="rounded-lg bg-teal-700 px-3 py-1 font-semibold text-white hover:bg-teal-800"
+                              >
+                                Xác nhận lưu
+                              </button>
+                              <button
+                                onClick={() => handleActionDecision(msg.id, act, 'cancel')}
+                                className="rounded-lg border border-slate-300 px-3 py-1 font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                              >
+                                Hủy
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => onQuickSaveExtractedTodo(td.title, td.dueDate)}
-                              className="px-2.5 py-1 rounded bg-teal-700 text-white text-[11px] font-medium shrink-0 cursor-pointer"
-                            >
-                              Lưu việc
-                            </button>
-                          </div>
-                        ))
-                      )}
+                          ) : (
+                            <p className="mt-1.5 font-medium text-slate-500">
+                              {act.status === 'confirmed' ? 'Đã xác nhận và lưu.' : 'Đã hủy.'}
+                            </p>
+                          )}
+                        </div>
+                      ))}
                     </div>
+                  )}
 
-                    <div className="space-y-2">
-                      <p className="text-xs font-semibold text-slate-500">
-                        Ghi chú trích xuất ({doc.extractedNotes.length})
-                      </p>
-                      {doc.extractedNotes.length === 0 ? (
-                        <p className="text-xs text-slate-400">Chưa có ghi chú trích xuất.</p>
-                      ) : (
-                        doc.extractedNotes.map((nt, idx) => (
-                          <div
-                            key={idx}
-                            className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 flex items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium truncate">{nt.title}</p>
-                              <p className="text-[11px] text-slate-500 truncate">{nt.content}</p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => onQuickSaveExtractedNote(nt.title, nt.content)}
-                              className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium shrink-0 cursor-pointer"
-                            >
-                              Lưu ghi chú
-                            </button>
-                          </div>
-                        ))
-                      )}
+                  {msg.role === 'user' ? (
+                    <div className="mt-1.5 flex justify-end">
+                      <button
+                        onClick={() => setInputText(msg.text.replace(/^\[Agent\]\s*/, ''))}
+                        className="inline-flex items-center gap-1 text-[10px] text-teal-100/90 hover:text-white"
+                        title="Đưa lại vào ô nhập để chỉnh sửa"
+                      >
+                        <Pencil className="h-2.5 w-2.5" />
+                        Chỉnh sửa
+                      </button>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-1.5 text-[10px] text-slate-500 dark:border-slate-800">
+                      <span>
+                        {msg.sourceMode === 'openai_responses'
+                          ? `OpenAI Responses (${msg.modelUsed || 'server'})`
+                          : 'Phân tích dữ liệu cục bộ'}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={regenerateLastReply}
+                          className="inline-flex items-center gap-1 hover:text-teal-700"
+                          title="Tạo lại phản hồi"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Tạo lại
+                        </button>
+                        <button
+                          onClick={() => copyMessage(msg.id, msg.text)}
+                          className="inline-flex items-center gap-1 hover:text-teal-700"
+                        >
+                          {copiedId === msg.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          {copiedId === msg.id ? 'Đã chép' : 'Sao chép'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
+              </div>
+            ))
           )}
-        </section>
-      )}
+          <div ref={endOfChatRef} />
+        </div>
 
-      {/* SUBTAB 4: PERSONAL AI MEMORY */}
-      {subTab === 'memory' && (
-        <section className="space-y-4">
-          {!perms.allowMemory && (
-            <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 text-xs text-amber-800 dark:text-amber-300">
-              Bộ nhớ cá nhân hiện đang tắt trong phần Quyền AI. LUMI sẽ không đọc các mục dưới đây cho đến khi bạn bật lại.
-            </div>
-          )}
+        {/* Attached docs preview */}
+        {attachedDocs.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 border-t border-slate-200 bg-slate-50 px-4 py-2 dark:border-slate-800 dark:bg-slate-950/60">
+            {attachedDocs.map((d) => (
+              <span
+                key={d.id}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+              >
+                <FileText className="h-3 w-3 text-teal-700" />
+                {d.fileName}
+                <button
+                  onClick={() => setAttachedDocs((prev) => prev.filter((x) => x.id !== d.id))}
+                  className="text-slate-400 hover:text-rose-600"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
 
+        {/* Composer */}
+        <div className="border-t border-slate-200 p-3 dark:border-slate-800">
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!memContent.trim()) return;
-              onSaveMemory(
-                {
-                  id: `mem-${Date.now()}`,
-                  memoryType: memType,
-                  category: memCategory.trim() || 'Thói quen cá nhân',
-                  content: memContent.trim(),
-                  createdAt: nowInfo.dateStr,
-                  enabled: true,
-                },
-                false,
-              );
-              setMemContent('');
+              void sendMessage();
             }}
-            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3"
+            className="flex items-end gap-2"
           >
-            <h3 className="text-base font-semibold">Thêm mục ghi nhớ cho LUMI AI</h3>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-              <select
-                aria-label="Loại bộ nhớ"
-                value={memType}
-                onChange={(e) => setMemType(e.target.value as 'ngan_han' | 'dai_han')}
-                className="h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-              >
-                <option value="dai_han">Bộ nhớ dài hạn</option>
-                <option value="ngan_han">Bộ nhớ ngắn hạn</option>
-              </select>
-              <input
-                type="text"
-                aria-label="Danh mục bộ nhớ"
-                value={memCategory}
-                onChange={(e) => setMemCategory(e.target.value)}
-                placeholder="Nhóm thông tin..."
-                className="h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-              />
-              <input
-                type="text"
-                required
-                aria-label="Nội dung bộ nhớ"
-                value={memContent}
-                onChange={(e) => setMemContent(e.target.value)}
-                placeholder="Ví dụ: Luôn ưu tiên học tiếng Anh sau 20:00..."
-                className="md:col-span-2 h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-              />
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Lưu vào bộ nhớ
-              </button>
-            </div>
-          </form>
-
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-            {state.lumi.memories.length === 0 ? (
-              <p className="p-6 text-center text-sm text-slate-500">Chưa có mục ghi nhớ nào.</p>
-            ) : (
-              state.lumi.memories.map((m) => (
-                <div key={m.id} className="p-4 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-                      {m.memoryType === 'dai_han' ? 'Dài hạn' : 'Ngắn hạn'} · {m.category}
-                    </p>
-                    <p
-                      className={`text-sm mt-0.5 ${
-                        m.enabled ? 'text-slate-900 dark:text-slate-100' : 'line-through text-slate-400'
-                      }`}
-                    >
-                      {m.content}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onSaveMemory({ ...m, enabled: !m.enabled }, true)}
-                      className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-xs cursor-pointer"
-                    >
-                      {m.enabled ? 'Đang bật' : 'Đã tắt'}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Xóa bộ nhớ ${m.content}`}
-                      onClick={() => onDeleteMemory(m.id)}
-                      className="p-1.5 rounded text-slate-400 hover:text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* SUBTAB 5: PERMISSIONS & ACTION LOGS */}
-      {subTab === 'permissions' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-            <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-              <ShieldCheck className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-              <h3 className="text-base font-semibold">Quyền truy cập dữ liệu & Bảo mật AI</h3>
-            </div>
-
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold text-slate-500">Phân hệ LUMI được phép đọc</p>
-              {(
-                [
-                  ['routine', 'Quản lý giờ giấc sinh hoạt'],
-                  ['finance', 'Quản lý chi tiêu & tài chính'],
-                  ['study', 'Quản lý lịch học & bài tập'],
-                  ['todos', 'Công việc cần làm'],
-                  ['notes', 'Ghi chú cá nhân'],
-                  ['plans', 'Kế hoạch tương lai'],
-                ] as const
-              ).map(([key, label]) => (
-                <label
-                  key={key}
-                  className="flex items-center justify-between py-1.5 text-sm cursor-pointer"
-                >
-                  <span>{label}</span>
-                  <input
-                    type="checkbox"
-                    checked={perms[key]}
-                    onChange={(e) =>
-                      onUpdatePermissions({ ...perms, [key]: e.target.checked })
-                    }
-                    className="w-4 h-4 accent-teal-700"
-                  />
-                </label>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-              <p className="text-xs font-semibold text-slate-500">Hành vi & Cảnh báo thông minh</p>
-              {(
-                [
-                  ['allowMemory', 'Sử dụng Bộ nhớ AI khi trả lời'],
-                  ['allowToolProposals', 'Cho phép đề xuất tạo/cập nhật dữ liệu (chờ xác nhận)'],
-                  ['voiceReplyEnabled', 'Đọc câu trả lời bằng giọng nói (Text-to-Speech)'],
-                  ['proactiveBudgetAlerts', 'Cảnh báo vượt ngưỡng ngân sách chủ động'],
-                  ['proactiveStudyAlerts', 'Cảnh báo bài tập & lịch thi sắp hạn'],
-                  ['proactiveScheduleAlerts', 'Nhắc lịch sinh hoạt & phát hiện trùng giờ'],
-                ] as const
-              ).map(([key, label]) => (
-                <label
-                  key={key}
-                  className="flex items-center justify-between py-1.5 text-sm cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5">
-                    {key === 'voiceReplyEnabled' && <Volume2 className="w-3.5 h-3.5 text-slate-400" />}
-                    {label}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={perms[key]}
-                    onChange={(e) =>
-                      onUpdatePermissions({ ...perms, [key]: e.target.checked })
-                    }
-                    className="w-4 h-4 accent-teal-700"
-                  />
-                </label>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label htmlFor="qh-start" className="block text-xs text-slate-500 mb-1">
-                  Bắt đầu giờ yên tĩnh
-                </label>
-                <input
-                  id="qh-start"
-                  type="time"
-                  value={perms.quietHoursStart}
-                  onChange={(e) =>
-                    onUpdatePermissions({ ...perms, quietHoursStart: e.target.value })
-                  }
-                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label htmlFor="qh-end" className="block text-xs text-slate-500 mb-1">
-                  Kết thúc giờ yên tĩnh
-                </label>
-                <input
-                  id="qh-end"
-                  type="time"
-                  value={perms.quietHoursEnd}
-                  onChange={(e) =>
-                    onUpdatePermissions({ ...perms, quietHoursEnd: e.target.value })
-                  }
-                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label htmlFor="ai-limit" className="block text-xs text-slate-500 mb-1">
-                  Giới hạn lượt hỏi / ngày
-                </label>
-                <input
-                  id="ai-limit"
-                  type="number"
-                  min={5}
-                  max={500}
-                  step={1}
-                  value={perms.dailyAiLimit}
-                  onChange={(e) =>
-                    onUpdatePermissions({
-                      ...perms,
-                      dailyAiLimit: Math.max(5, Number(e.target.value) || 50),
-                    })
-                  }
-                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
-                />
-              </div>
-            </div>
-          </section>
-
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-slate-500" />
-                <h3 className="text-base font-semibold">
-                  Nhật ký hành động AI ({state.lumi.actionLogs.length})
-                </h3>
-              </div>
+            <button
+              type="button"
+              onClick={() => {
+                setRightPanelOpen(true);
+                setRightTab('docs');
+              }}
+              className="rounded-xl border border-slate-200 p-2.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              title="Đính kèm tài liệu từ Document Center"
+            >
+              <Paperclip className="h-4 w-4" />
+            </button>
+            <textarea
+              rows={1}
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendMessage();
+                }
+              }}
+              placeholder={`Nhập yêu cầu ở chế độ ${LUMI_MODE_META[mode].label}...`}
+              className="max-h-32 flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-teal-600 dark:border-slate-700 dark:bg-slate-950"
+            />
+            {isGenerating ? (
               <button
                 type="button"
-                onClick={() => onNavigate('finance')}
-                className="text-xs text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+                onClick={stopGeneration}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-rose-700"
               >
-                Kiểm tra Tài chính
+                <Square className="h-3.5 w-3.5" />
+                Dừng
               </button>
-            </div>
-
-            <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-              {state.lumi.actionLogs.length === 0 ? (
-                <p className="py-8 text-center text-sm text-slate-500">
-                  Chưa có hành động nào được xác nhận hoặc hủy từ LUMI AI.
-                </p>
-              ) : (
-                state.lumi.actionLogs.map((log) => (
-                  <div key={log.id} className="py-2.5 flex items-start justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-medium text-slate-900 dark:text-slate-100">
-                        {log.description}
-                      </p>
-                      <p className="text-slate-500 font-mono mt-0.5">{log.timestamp}</p>
-                    </div>
-                    <span
-                      className={`font-semibold shrink-0 ${
-                        log.status === 'confirmed'
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : log.status === 'cancelled'
-                            ? 'text-slate-400'
-                            : 'text-red-600'
-                      }`}
-                    >
-                      {log.status === 'confirmed'
-                        ? 'Đã lưu'
-                        : log.status === 'cancelled'
-                          ? 'Đã hủy'
-                          : 'Thất bại'}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </section>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!inputText.trim()}
+                  onClick={() => void runAgentGoal()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-teal-600/50 bg-teal-50 px-3 py-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 dark:bg-teal-950/40 dark:text-teal-300"
+                  title="Chạy đa bước LUMI AI Agent qua SSE"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Agent
+                </button>
+                <button
+                  type="submit"
+                  disabled={!inputText.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Gửi
+                </button>
+              </div>
+            )}
+          </form>
         </div>
+      </div>
+
+      {/* Right Context Panel (6-Type Memory / Docs / Tool Logs) */}
+      {rightPanelOpen && (
+        <aside className="hidden w-72 shrink-0 flex-col border-l border-slate-200 bg-slate-50/50 xl:flex dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="flex border-b border-slate-200 text-xs dark:border-slate-800">
+            {[
+              { id: 'memory', label: 'Bộ nhớ', icon: Brain },
+              { id: 'docs', label: 'Tài liệu', icon: FileText },
+              { id: 'tools', label: 'Công cụ', icon: History },
+            ].map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setRightTab(t.id as 'memory' | 'docs' | 'tools')}
+                  className={`flex flex-1 items-center justify-center gap-1 py-2.5 font-medium ${
+                    rightTab === t.id
+                      ? 'border-b-2 border-teal-700 text-teal-700 dark:text-teal-400'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+            {rightTab === 'memory' && (
+              <>
+                <form onSubmit={addMemory} className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+                  <select
+                    value={newMemType}
+                    onChange={(e) => setNewMemType(e.target.value as MemoryType6)}
+                    className="w-full rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    {MEMORY_TYPES.map((mt) => (
+                      <option key={mt} value={mt}>{MEMORY_TYPE6_LABELS[mt]}</option>
+                    ))}
+                  </select>
+                  <textarea
+                    rows={2}
+                    value={newMemContent}
+                    onChange={(e) => setNewMemContent(e.target.value)}
+                    placeholder="Ghi nhớ ngữ cảnh dài hạn hoặc ngắn hạn..."
+                    className="w-full rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                  />
+                  <input
+                    type="date"
+                    value={newMemExpiry}
+                    onChange={(e) => setNewMemExpiry(e.target.value)}
+                    className="w-full rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                    title="Ngày hết hạn (tùy chọn)"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full rounded bg-teal-700 py-1 font-semibold text-white hover:bg-teal-800"
+                  >
+                    Lưu ghi nhớ
+                  </button>
+                </form>
+
+                <select
+                  value={memFilter}
+                  onChange={(e) => setMemFilter(e.target.value as MemoryType6 | 'all')}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="all">Tất cả 6 loại bộ nhớ</option>
+                  {MEMORY_TYPES.map((mt) => (
+                    <option key={mt} value={mt}>{MEMORY_TYPE6_LABELS[mt]}</option>
+                  ))}
+                </select>
+
+                <div className="space-y-2">
+                  {state.lumi.memories
+                    .filter((m) => memFilter === 'all' || (m.memoryType6 ?? 'knowledge') === memFilter)
+                    .map((m) => (
+                      <div key={m.id} className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+                        <div className="flex items-center justify-between text-[10px] text-slate-500">
+                          <span className="font-semibold text-teal-700 dark:text-teal-400">
+                            {MEMORY_TYPE6_LABELS[m.memoryType6 ?? (m.memoryType === 'ngan_han' ? 'short_term' : 'knowledge')]}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={m.enabled}
+                              onChange={() =>
+                                updateState((prev) => ({
+                                  ...prev,
+                                  lumi: {
+                                    ...prev.lumi,
+                                    memories: prev.lumi.memories.map((x) =>
+                                      x.id === m.id ? { ...x, enabled: !x.enabled } : x,
+                                    ),
+                                  },
+                                }))
+                              }
+                            />
+                            <button
+                              onClick={() =>
+                                updateState((prev) => ({
+                                  ...prev,
+                                  lumi: {
+                                    ...prev.lumi,
+                                    memories: prev.lumi.memories.filter((x) => x.id !== m.id),
+                                  },
+                                }))
+                              }
+                              className="text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                        <p className={`mt-1 text-[11px] ${m.enabled ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400 line-through'}`}>
+                          {m.content}
+                        </p>
+                      </div>
+                    ))}
+                </div>
+              </>
+            )}
+
+            {rightTab === 'docs' && (
+              <div className="space-y-2">
+                <p className="text-[11px] text-slate-500">Chọn tài liệu từ Document Center để đính kèm vào hội thoại:</p>
+                {(state.workspaceDocuments ?? []).length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-slate-300 p-3 text-center text-[11px] text-slate-400 dark:border-slate-700">
+                    Chưa có tài liệu nào. Hãy tải tệp lên tại Document Center.
+                  </p>
+                ) : (
+                  (state.workspaceDocuments ?? []).map((doc) => {
+                    const isAttached = attachedDocs.some((x) => x.id === doc.id);
+                    return (
+                      <button
+                        key={doc.id}
+                        onClick={() =>
+                          setAttachedDocs((prev) =>
+                            isAttached ? prev.filter((x) => x.id !== doc.id) : [...prev, doc],
+                          )
+                        }
+                        className={`w-full rounded-lg border p-2.5 text-left ${
+                          isAttached
+                            ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/40'
+                            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                        }`}
+                      >
+                        <p className="truncate font-semibold text-slate-800 dark:text-slate-200">{doc.fileName}</p>
+                        <p className="mt-0.5 text-[10px] text-slate-500">
+                          {isAttached ? 'Đã đính kèm (nhấn để bỏ)' : `v${doc.version} • ${doc.pageCount} trang/mục`}
+                        </p>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {rightTab === 'tools' && (
+              <div className="space-y-2">
+                {allToolLogs.length === 0 ? (
+                  <p className="text-center text-[11px] text-slate-400 py-4">Chưa có lệnh công cụ nào trong phiên này.</p>
+                ) : (
+                  allToolLogs.map((log, i) => (
+                    <div key={i} className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+                      <p className="font-mono text-[10px] font-semibold text-teal-700 dark:text-teal-400">{log.toolName}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">{log.summary}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
       )}
     </div>
   );

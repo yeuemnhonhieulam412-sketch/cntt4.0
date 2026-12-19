@@ -3,313 +3,265 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AuthProvider, useAuth } from './hooks/useAuth';
+import { useLifeMasterStore } from './hooks/useLifeMasterStore';
+import { AuthScreen } from './components/AuthScreen';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
+import { CommandPalette } from './components/CommandPalette';
+import { LegalSupportModal, type LegalTab } from './components/LegalSupportModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { SmartAssistantDrawer } from './components/SmartAssistantDrawer';
 import { DashboardView } from './components/views/DashboardView';
-import { FinanceView } from './components/views/FinanceView';
 import { LumiAIView } from './components/views/LumiAIView';
-import { NotesView } from './components/views/NotesView';
-import { PlansView } from './components/views/PlansView';
-import { ReportsView } from './components/views/ReportsView';
-import { RoutineView } from './components/views/RoutineView';
+import { ProjectsView } from './components/views/ProjectsView';
+import { DocumentsView } from './components/views/DocumentsView';
+import { ReportStudioView } from './components/views/ReportStudioView';
+import { AnalyticsView } from './components/views/AnalyticsView';
+import { AutomationView } from './components/views/AutomationView';
+import { KnowledgeView } from './components/views/KnowledgeView';
+import { AdminView } from './components/views/AdminView';
 import { SettingsView } from './components/views/SettingsView';
+import { RoutineView } from './components/views/RoutineView';
+import { FinanceView } from './components/views/FinanceView';
 import { StudyView } from './components/views/StudyView';
 import { TodosView } from './components/views/TodosView';
+import { NotesView } from './components/views/NotesView';
+import { PlansView } from './components/views/PlansView';
 import { UnifiedCalendarView } from './components/views/UnifiedCalendarView';
-import { useLifeMasterStore } from './hooks/useLifeMasterStore';
-import {
+import type {
   LumiChatMessage,
-  LumiProposedAction,
   NavTab,
+  ProjectItem,
+  WorkspaceDocument,
 } from './types/lifemaster';
-import { formatVND } from './utils/calculations';
-import { applyConfirmedLumiAction } from './utils/lumiEngine';
+import {
+  buildReportFromConversation,
+  buildReportFromProject,
+  buildSystemSnapshotReport,
+  type CommandPaletteItem,
+} from './utils/workspaceLogic';
 
-export default function App() {
+const WorkspaceShell: React.FC = () => {
+  const { user, authReady, isAdmin } = useAuth();
+  const store = useLifeMasterStore();
   const {
     state,
     loading,
-    error,
-    nowInfo,
+    saving,
     alerts,
     toasts,
-    pushToast,
     dismissToast,
+    pushToast,
     updateState,
     resetSampleData,
     restoreBackup,
-  } = useLifeMasterStore();
+    nowInfo,
+  } = store;
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+  const [pendingLumiDoc, setPendingLumiDoc] = useState<WorkspaceDocument | null>(null);
+  const [pendingReportId, setPendingReportId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  if (loading || !state) {
+  // Global keyboard shortcut Cmd/Ctrl + K for Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3">
-          <div className="h-5 w-44 rounded bg-slate-200 dark:bg-slate-800" />
-          <div className="h-4 w-full rounded bg-slate-100 dark:bg-slate-800/70" />
-          <div className="h-4 w-3/4 rounded bg-slate-100 dark:bg-slate-800/70" />
-          <p className="text-xs text-slate-500 pt-2">Đang tải dữ liệu LIFE MASTER 5.0...</p>
-        </div>
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+        Đang khởi tạo không gian làm việc LIFE MASTER 8.0...
       </div>
     );
   }
 
-  const handleLumiSendMessageResult = (
-    conversationId: string,
-    userMsg: LumiChatMessage,
-    assistantMsg: LumiChatMessage,
-    newTitle?: string,
-  ) => {
-    updateState((prev) => {
-      const sameDay = prev.lumi.dailyUsageDate === nowInfo.dateStr;
-      return {
-        ...prev,
-        lumi: {
-          ...prev.lumi,
-          dailyUsageDate: nowInfo.dateStr,
-          dailyUsageCount: (sameDay ? prev.lumi.dailyUsageCount : 0) + 1,
-          conversations: prev.lumi.conversations.map((c) =>
-            c.id === conversationId
-              ? {
-                  ...c,
-                  title: newTitle || c.title,
-                  updatedAt: nowInfo.isoMinute,
-                  messages: [...c.messages, userMsg, assistantMsg],
-                }
-              : c,
-          ),
-        },
-      };
+  if (!user) {
+    return <AuthScreen />;
+  }
+
+  if (loading || !state) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+        Đang đồng bộ dữ liệu cá nhân từ Cloud Firestore...
+      </div>
+    );
+  }
+
+  const toggleTheme = () => {
+    updateState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        theme: prev.profile.theme === 'dark' ? 'light' : 'dark',
+      },
+    }));
+  };
+
+  const handleCreateProjectReport = (project: ProjectItem) => {
+    const report = buildReportFromProject({
+      project,
+      todos: state.todos,
+      documents: state.workspaceDocuments ?? [],
+      authorName: state.profile.name,
     });
-  };
-
-  const handleLumiCreateConversation = (): string => {
-    const newId = `conv-${Date.now()}`;
-    updateState((prev) => ({
-      ...prev,
-      lumi: {
-        ...prev.lumi,
-        conversations: [
-          {
-            id: newId,
-            title: 'Cuộc trò chuyện mới',
-            createdAt: nowInfo.isoMinute,
-            updatedAt: nowInfo.isoMinute,
-            messages: [
-              {
-                id: `msg-init-${Date.now()}`,
-                role: 'assistant',
-                text: `Xin chào ${prev.profile.name}! LUMI AI sẵn sàng hỗ trợ phân tích dữ liệu và lập kế hoạch cùng bạn.`,
-                timestamp: nowInfo.isoMinute,
-                sourceMode: 'local_analytics',
-              },
-            ],
-          },
-          ...prev.lumi.conversations,
-        ],
-      },
-    }));
-    return newId;
-  };
-
-  const handleLumiDeleteConversation = (convId: string) => {
-    updateState((prev) => ({
-      ...prev,
-      lumi: {
-        ...prev.lumi,
-        conversations: prev.lumi.conversations.filter((c) => c.id !== convId),
-      },
-    }));
-  };
-
-  const handleLumiConfirmAction = (
-    convId: string,
-    msgId: string,
-    action: LumiProposedAction,
-  ) => {
     updateState(
-      (prev) => {
-        const applied = applyConfirmedLumiAction(prev, action, nowInfo);
-        return {
-          ...applied,
-          lumi: {
-            ...applied.lumi,
-            conversations: applied.lumi.conversations.map((c) =>
-              c.id === convId
-                ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === msgId
-                        ? {
-                            ...m,
-                            proposedActions: m.proposedActions?.map((a) =>
-                              a.id === action.id ? { ...a, status: 'confirmed' } : a,
-                            ),
-                          }
-                        : m,
-                    ),
-                  }
-                : c,
-            ),
-          },
-        };
-      },
-      `Đã xác nhận và lưu: ${action.label}.`,
+      (prev) => ({ ...prev, studioReports: [report, ...(prev.studioReports ?? [])] }),
+      `Đã tạo báo cáo dự án "${project.title}".`,
     );
+    setPendingReportId(report.id);
+    setActiveTab('reports');
   };
 
-  const handleLumiCancelAction = (
-    convId: string,
-    msgId: string,
-    action: LumiProposedAction,
-  ) => {
+  const handleCreateReportFromChat = (title: string, messages: LumiChatMessage[]) => {
+    const report = buildReportFromConversation({
+      title,
+      authorName: state.profile.name,
+      messages,
+    });
     updateState(
-      (prev) => ({
-        ...prev,
-        lumi: {
-          ...prev.lumi,
-          actionLogs: [
-            {
-              id: `log-${Date.now()}`,
-              actionType: action.actionType,
-              description: `Đã hủy: ${action.label} (${action.summary})`,
-              status: 'cancelled',
-              timestamp: nowInfo.isoMinute,
-            },
-            ...prev.lumi.actionLogs,
-          ],
-          conversations: prev.lumi.conversations.map((c) =>
-            c.id === convId
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === msgId
-                      ? {
-                          ...m,
-                          proposedActions: m.proposedActions?.map((a) =>
-                            a.id === action.id ? { ...a, status: 'cancelled' } : a,
-                          ),
-                        }
-                      : m,
-                  ),
-                }
-              : c,
-          ),
-        },
-      }),
-      'Đã hủy đề xuất từ LUMI AI.',
+      (prev) => ({ ...prev, studioReports: [report, ...(prev.studioReports ?? [])] }),
+      'Đã chuyển hội thoại thành báo cáo trong Report Studio.',
     );
+    setPendingReportId(report.id);
+    setActiveTab('reports');
   };
 
-  const handleLumiUpdateActionPayload = (
-    convId: string,
-    msgId: string,
-    actionId: string,
-    nextPayload: Record<string, unknown>,
-  ) => {
-    updateState((prev) => ({
-      ...prev,
-      lumi: {
-        ...prev.lumi,
-        conversations: prev.lumi.conversations.map((c) =>
-          c.id === convId
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === msgId
-                    ? {
-                        ...m,
-                        proposedActions: m.proposedActions?.map((a) =>
-                          a.id === actionId
-                            ? {
-                                ...a,
-                                payload: nextPayload,
-                                summary:
-                                  a.actionType === 'create_transaction'
-                                    ? `${nextPayload.type === 'thu' ? 'Thu' : 'Chi'} ${formatVND(Number(nextPayload.amount) || 0)} · Danh mục ${String(nextPayload.category || '')}`
-                                    : a.summary,
-                              }
-                            : a,
-                        ),
-                      }
-                    : m,
-                ),
-              }
-            : c,
-        ),
-      },
-    }));
+  const handleQuickCreateReport = () => {
+    const report = buildSystemSnapshotReport(state, 'tong_hop', state.profile.name);
+    updateState(
+      (prev) => ({ ...prev, studioReports: [report, ...(prev.studioReports ?? [])] }),
+      'Đã tạo báo cáo tổng hợp mới từ dữ liệu sống.',
+    );
+    setPendingReportId(report.id);
+    setActiveTab('reports');
   };
 
-  return (
-    <>
-      <LayoutShell
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        state={state}
-        nowInfo={nowInfo}
-        alerts={alerts}
-        toasts={toasts}
-        onDismissToast={dismissToast}
-        onToggleTheme={() =>
-          updateState((prev) => ({
-            ...prev,
-            profile: {
-              ...prev.profile,
-              theme: prev.profile.theme === 'dark' ? 'light' : 'dark',
-            },
-          }))
-        }
-        onOpenAssistant={() => setAssistantOpen(true)}
-      >
-        {error && (
-          <div className="mb-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
-            {error}
-          </div>
-        )}
+  const handleSendDocumentToLumi = (doc: WorkspaceDocument) => {
+    setPendingLumiDoc(doc);
+    setActiveTab('lumi');
+  };
 
-        {activeTab === 'dashboard' && (
+  const handleCommandSelect = (item: CommandPaletteItem) => {
+    if (item.targetTab) {
+      setActiveTab(item.targetTab);
+      return;
+    }
+    switch (item.actionKey) {
+      case 'new_chat':
+        setActiveTab('lumi');
+        break;
+      case 'new_project':
+        setActiveTab('projects');
+        break;
+      case 'new_report':
+        handleQuickCreateReport();
+        break;
+      case 'toggle_theme':
+        toggleTheme();
+        break;
+      case 'show_help':
+        setLegalTab('help');
+        break;
+      case 'focus_search':
+        searchInputRef.current?.focus();
+        break;
+    }
+  };
+
+  const renderView = () => {
+    switch (activeTab) {
+      case 'dashboard':
+        return (
           <DashboardView
             state={state}
-            nowInfo={nowInfo}
             alerts={alerts}
             onNavigate={setActiveTab}
-            onToggleRoutine={(id) =>
-              updateState(
-                (prev) => ({
-                  ...prev,
-                  routines: prev.routines.map((r) =>
-                    r.id === id ? { ...r, completed: !r.completed } : r,
-                  ),
-                }),
-                'Đã cập nhật trạng thái hoạt động.',
-              )
-            }
-            onToggleTodo={(id) =>
-              updateState(
-                (prev) => ({
-                  ...prev,
-                  todos: prev.todos.map((t) =>
-                    t.id === id
-                      ? {
-                          ...t,
-                          status: t.status === 'hoan_thanh' ? 'chua_xong' : 'hoan_thanh',
-                        }
-                      : t,
-                  ),
-                }),
-                'Đã cập nhật trạng thái công việc.',
-              )
-            }
-            onOpenAssistant={() => setAssistantOpen(true)}
+            onQuickCreateReport={handleQuickCreateReport}
           />
-        )}
-
-        {activeTab === 'routine' && (
+        );
+      case 'lumi':
+        return (
+          <LumiAIView
+            state={state}
+            updateState={updateState}
+            pushToast={pushToast}
+            onCreateReportFromChat={handleCreateReportFromChat}
+            initialAttachedDoc={pendingLumiDoc}
+            onClearInitialDoc={() => setPendingLumiDoc(null)}
+          />
+        );
+      case 'projects':
+        return (
+          <ProjectsView
+            state={state}
+            updateState={updateState}
+            onCreateProjectReport={handleCreateProjectReport}
+          />
+        );
+      case 'documents':
+        return (
+          <DocumentsView
+            state={state}
+            updateState={updateState}
+            pushToast={pushToast}
+            onSendDocumentToLumi={handleSendDocumentToLumi}
+          />
+        );
+      case 'reports':
+        return (
+          <ReportStudioView
+            state={state}
+            updateState={updateState}
+            pushToast={pushToast}
+            initialReportId={pendingReportId}
+          />
+        );
+      case 'analytics':
+        return <AnalyticsView state={state} onNavigate={setActiveTab} />;
+      case 'automation':
+        return (
+          <AutomationView
+            state={state}
+            updateState={updateState}
+            pushToast={pushToast}
+          />
+        );
+      case 'knowledge':
+        return (
+          <KnowledgeView
+            state={state}
+            updateState={updateState}
+            pushToast={pushToast}
+            onNavigate={setActiveTab}
+            onSendDocumentToLumi={handleSendDocumentToLumi}
+          />
+        );
+      case 'admin':
+        return <AdminView pushToast={pushToast} />;
+      case 'settings':
+        return (
+          <SettingsView
+            state={state}
+            updateState={updateState}
+            onResetSample={resetSampleData}
+            onRestoreBackup={restoreBackup}
+            onOpenLegalTab={setLegalTab}
+            pushToast={pushToast}
+          />
+        );
+      case 'routine':
+        return (
           <RoutineView
             state={state}
             todayStr={nowInfo.dateStr}
@@ -319,9 +271,9 @@ export default function App() {
                   ...prev,
                   routines: isEdit
                     ? prev.routines.map((r) => (r.id === activity.id ? activity : r))
-                    : [...prev.routines, activity],
+                    : [activity, ...prev.routines],
                 }),
-                isEdit ? 'Đã cập nhật lịch sinh hoạt.' : 'Đã thêm hoạt động sinh hoạt mới.',
+                isEdit ? 'Đã cập nhật hoạt động sinh hoạt.' : 'Đã thêm hoạt động sinh hoạt.',
               )
             }
             onToggleRoutine={(id) =>
@@ -334,37 +286,35 @@ export default function App() {
             }
             onDeleteRoutine={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  routines: prev.routines.filter((r) => r.id !== id),
-                }),
+                (prev) => ({ ...prev, routines: prev.routines.filter((r) => r.id !== id) }),
                 'Đã xóa hoạt động sinh hoạt.',
               )
             }
             onSaveDeviceLog={(log) =>
               updateState(
-                (prev) => {
-                  const exists = prev.deviceLogs.some((d) => d.date === log.date);
-                  return {
-                    ...prev,
-                    deviceLogs: exists
-                      ? prev.deviceLogs.map((d) => (d.date === log.date ? log : d))
-                      : [...prev.deviceLogs, log],
-                  };
-                },
-                'Đã lưu nhật ký giờ giấc & sử dụng thiết bị.',
+                (prev) => ({
+                  ...prev,
+                  deviceLogs: [log, ...prev.deviceLogs.filter((d) => d.date !== log.date)],
+                }),
+                'Đã lưu nhật ký thiết bị.',
               )
             }
             onUpdateWakeSleep={(wakeTime, sleepTime) =>
-              updateState((prev) => ({
-                ...prev,
-                profile: { ...prev.profile, wakeTime, sleepTime },
-              }))
+              updateState(
+                (prev) => ({
+                  ...prev,
+                  profile: { ...prev.profile, wakeTime, sleepTime },
+                }),
+                'Đã cập nhật giờ thức dậy và đi ngủ.',
+              )
+            }
+            onUpdateHabits={(habits) =>
+              updateState((prev) => ({ ...prev, habits }), 'Đã cập nhật thói quen.')
             }
           />
-        )}
-
-        {activeTab === 'finance' && (
+        );
+      case 'finance':
+        return (
           <FinanceView
             state={state}
             todayStr={nowInfo.dateStr}
@@ -377,15 +327,12 @@ export default function App() {
                     ? prev.transactions.map((t) => (t.id === tx.id ? tx : t))
                     : [tx, ...prev.transactions],
                 }),
-                isEdit ? 'Đã cập nhật giao dịch tài chính.' : 'Đã ghi nhận giao dịch mới.',
+                isEdit ? 'Đã cập nhật giao dịch.' : 'Đã thêm giao dịch mới.',
               )
             }
             onDeleteTransaction={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  transactions: prev.transactions.filter((t) => t.id !== id),
-                }),
+                (prev) => ({ ...prev, transactions: prev.transactions.filter((t) => t.id !== id) }),
                 'Đã xóa giao dịch.',
               )
             }
@@ -395,17 +342,14 @@ export default function App() {
                   ...prev,
                   budgets: isEdit
                     ? prev.budgets.map((b) => (b.id === budget.id ? budget : b))
-                    : [...prev.budgets, budget],
+                    : [budget, ...prev.budgets],
                 }),
-                isEdit ? 'Đã điều chỉnh ngân sách.' : 'Đã thiết lập ngân sách mới.',
+                'Đã lưu ngân sách.',
               )
             }
             onDeleteBudget={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  budgets: prev.budgets.filter((b) => b.id !== id),
-                }),
+                (prev) => ({ ...prev, budgets: prev.budgets.filter((b) => b.id !== id) }),
                 'Đã xóa ngân sách.',
               )
             }
@@ -415,17 +359,14 @@ export default function App() {
                   ...prev,
                   savingsGoals: isEdit
                     ? prev.savingsGoals.map((g) => (g.id === goal.id ? goal : g))
-                    : [...prev.savingsGoals, goal],
+                    : [goal, ...prev.savingsGoals],
                 }),
                 'Đã lưu mục tiêu tiết kiệm.',
               )
             }
             onDeleteSavingsGoal={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  savingsGoals: prev.savingsGoals.filter((g) => g.id !== id),
-                }),
+                (prev) => ({ ...prev, savingsGoals: prev.savingsGoals.filter((g) => g.id !== id) }),
                 'Đã xóa mục tiêu tiết kiệm.',
               )
             }
@@ -446,24 +387,26 @@ export default function App() {
                       : g,
                   ),
                 }),
-                'Đã ghi nhận khoản đóng góp tiết kiệm.',
+                'Đã ghi nhận khoản tích lũy.',
               )
             }
             onSaveAccount={(acc) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  accounts: [...(prev.accounts ?? []), acc],
-                }),
-                'Đã thêm tài khoản tài chính mới.',
+                (prev) => {
+                  const exists = prev.accounts.some((a) => a.id === acc.id);
+                  return {
+                    ...prev,
+                    accounts: exists
+                      ? prev.accounts.map((a) => (a.id === acc.id ? acc : a))
+                      : [...prev.accounts, acc],
+                  };
+                },
+                'Đã lưu tài khoản.',
               )
             }
             onDeleteAccount={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  accounts: (prev.accounts ?? []).filter((a) => a.id !== id),
-                }),
+                (prev) => ({ ...prev, accounts: prev.accounts.filter((a) => a.id !== id) }),
                 'Đã xóa tài khoản.',
               )
             }
@@ -472,25 +415,22 @@ export default function App() {
                 (prev) => ({
                   ...prev,
                   debts: isEdit
-                    ? (prev.debts ?? []).map((d) => (d.id === debt.id ? debt : d))
-                    : [debt, ...(prev.debts ?? [])],
+                    ? prev.debts.map((d) => (d.id === debt.id ? debt : d))
+                    : [debt, ...prev.debts],
                 }),
-                isEdit ? 'Đã cập nhật khoản nợ.' : 'Đã ghi nhận khoản nợ / hoàn lại.',
+                'Đã lưu khoản công nợ.',
               )
             }
             onDeleteDebt={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  debts: (prev.debts ?? []).filter((d) => d.id !== id),
-                }),
-                'Đã xóa khoản nợ.',
+                (prev) => ({ ...prev, debts: prev.debts.filter((d) => d.id !== id) }),
+                'Đã xóa khoản công nợ.',
               )
             }
           />
-        )}
-
-        {activeTab === 'study' && (
+        );
+      case 'study':
+        return (
           <StudyView
             state={state}
             todayStr={nowInfo.dateStr}
@@ -501,17 +441,14 @@ export default function App() {
                   ...prev,
                   subjects: isEdit
                     ? prev.subjects.map((s) => (s.id === sub.id ? sub : s))
-                    : [...prev.subjects, sub],
+                    : [sub, ...prev.subjects],
                 }),
-                isEdit ? 'Đã cập nhật môn học.' : 'Đã thêm môn học mới.',
+                'Đã lưu môn học.',
               )
             }
             onDeleteSubject={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  subjects: prev.subjects.filter((s) => s.id !== id),
-                }),
+                (prev) => ({ ...prev, subjects: prev.subjects.filter((s) => s.id !== id) }),
                 'Đã xóa môn học.',
               )
             }
@@ -521,9 +458,9 @@ export default function App() {
                   ...prev,
                   studySessions: isEdit
                     ? prev.studySessions.map((s) => (s.id === sess.id ? sess : s))
-                    : [...prev.studySessions, sess],
+                    : [sess, ...prev.studySessions],
                 }),
-                'Đã lưu buổi học vào thời khóa biểu.',
+                'Đã lưu buổi học.',
               )
             }
             onToggleSession={(id) =>
@@ -536,10 +473,7 @@ export default function App() {
             }
             onDeleteSession={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  studySessions: prev.studySessions.filter((s) => s.id !== id),
-                }),
+                (prev) => ({ ...prev, studySessions: prev.studySessions.filter((s) => s.id !== id) }),
                 'Đã xóa buổi học.',
               )
             }
@@ -549,60 +483,54 @@ export default function App() {
                   ...prev,
                   assignments: isEdit
                     ? prev.assignments.map((a) => (a.id === asg.id ? asg : a))
-                    : [...prev.assignments, asg],
+                    : [asg, ...prev.assignments],
                 }),
-                isEdit ? 'Đã cập nhật bài tập.' : 'Đã thêm bài tập mới.',
+                'Đã lưu bài tập.',
               )
             }
             onDeleteAssignment={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  assignments: prev.assignments.filter((a) => a.id !== id),
-                }),
+                (prev) => ({ ...prev, assignments: prev.assignments.filter((a) => a.id !== id) }),
                 'Đã xóa bài tập.',
               )
             }
             onSaveGrade={(grade) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  studyGrades: [...(prev.studyGrades ?? []), grade],
-                }),
-                'Đã lưu kết quả học tập.',
+                (prev) => ({ ...prev, studyGrades: [grade, ...prev.studyGrades] }),
+                'Đã lưu điểm số.',
               )
             }
             onDeleteGrade={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  studyGrades: (prev.studyGrades ?? []).filter((g) => g.id !== id),
-                }),
-                'Đã xóa kết quả.',
+                (prev) => ({ ...prev, studyGrades: prev.studyGrades.filter((g) => g.id !== id) }),
+                'Đã xóa điểm số.',
               )
             }
-            onSaveMaterial={(mat) =>
+            onSaveMaterial={(material) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  studyMaterials: [mat, ...(prev.studyMaterials ?? [])],
-                }),
+                (prev) => ({ ...prev, studyMaterials: [material, ...prev.studyMaterials] }),
                 'Đã lưu tài liệu học tập.',
               )
             }
             onDeleteMaterial={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  studyMaterials: (prev.studyMaterials ?? []).filter((m) => m.id !== id),
-                }),
+                (prev) => ({ ...prev, studyMaterials: prev.studyMaterials.filter((m) => m.id !== id) }),
                 'Đã xóa tài liệu học tập.',
               )
             }
+            onUpdateFlashcards={(flashcards) =>
+              updateState((prev) => ({ ...prev, flashcards }))
+            }
+            onAddPomodoro={(record) =>
+              updateState(
+                (prev) => ({ ...prev, pomodoroSessions: [record, ...(prev.pomodoroSessions ?? [])] }),
+                'Đã hoàn thành phiên Pomodoro!',
+              )
+            }
           />
-        )}
-
-        {activeTab === 'todos' && (
+        );
+      case 'todos':
+        return (
           <TodosView
             state={state}
             todayStr={nowInfo.dateStr}
@@ -615,7 +543,7 @@ export default function App() {
                     ? prev.todos.map((t) => (t.id === todo.id ? todo : t))
                     : [todo, ...prev.todos],
                 }),
-                isEdit ? 'Đã cập nhật công việc.' : 'Đã thêm việc cần làm mới.',
+                'Đã lưu công việc.',
               )
             }
             onToggleTodo={(id) =>
@@ -623,27 +551,21 @@ export default function App() {
                 ...prev,
                 todos: prev.todos.map((t) =>
                   t.id === id
-                    ? {
-                        ...t,
-                        status: t.status === 'hoan_thanh' ? 'chua_xong' : 'hoan_thanh',
-                      }
+                    ? { ...t, status: t.status === 'hoan_thanh' ? 'chua_xong' : 'hoan_thanh' }
                     : t,
                 ),
               }))
             }
             onDeleteTodo={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  todos: prev.todos.filter((t) => t.id !== id),
-                }),
+                (prev) => ({ ...prev, todos: prev.todos.filter((t) => t.id !== id) }),
                 'Đã xóa công việc.',
               )
             }
           />
-        )}
-
-        {activeTab === 'notes' && (
+        );
+      case 'notes':
+        return (
           <NotesView
             state={state}
             isoMinute={nowInfo.isoMinute}
@@ -655,22 +577,19 @@ export default function App() {
                     ? prev.notes.map((n) => (n.id === note.id ? note : n))
                     : [note, ...prev.notes],
                 }),
-                isEdit ? 'Đã cập nhật ghi chú.' : 'Đã lưu ghi chú mới.',
+                'Đã lưu ghi chú.',
               )
             }
             onDeleteNote={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  notes: prev.notes.filter((n) => n.id !== id),
-                }),
+                (prev) => ({ ...prev, notes: prev.notes.filter((n) => n.id !== id) }),
                 'Đã xóa ghi chú.',
               )
             }
           />
-        )}
-
-        {activeTab === 'plans' && (
+        );
+      case 'plans':
+        return (
           <PlansView
             state={state}
             todayStr={nowInfo.dateStr}
@@ -682,167 +601,91 @@ export default function App() {
                     ? prev.plans.map((p) => (p.id === plan.id ? plan : p))
                     : [plan, ...prev.plans],
                 }),
-                isEdit ? 'Đã cập nhật kế hoạch.' : 'Đã tạo kế hoạch tương lai mới.',
+                'Đã lưu kế hoạch.',
               )
             }
             onDeletePlan={(id) =>
               updateState(
-                (prev) => ({
-                  ...prev,
-                  plans: prev.plans.filter((p) => p.id !== id),
-                }),
+                (prev) => ({ ...prev, plans: prev.plans.filter((p) => p.id !== id) }),
                 'Đã xóa kế hoạch.',
               )
             }
           />
-        )}
-
-        {activeTab === 'calendar' && (
-          <UnifiedCalendarView state={state} todayStr={nowInfo.dateStr} />
-        )}
-
-        {activeTab === 'lumi' && (
-          <LumiAIView
+        );
+      case 'calendar':
+        return <UnifiedCalendarView state={state} todayStr={nowInfo.dateStr} />;
+      default:
+        return (
+          <DashboardView
             state={state}
-            nowInfo={nowInfo}
-            onSendMessageResult={handleLumiSendMessageResult}
-            onCreateConversation={handleLumiCreateConversation}
-            onDeleteConversation={handleLumiDeleteConversation}
-            onConfirmAction={handleLumiConfirmAction}
-            onCancelAction={handleLumiCancelAction}
-            onUpdateActionPayload={handleLumiUpdateActionPayload}
-            onUpdatePermissions={(permissions) =>
-              updateState(
-                (prev) => ({
-                  ...prev,
-                  lumi: { ...prev.lumi, permissions },
-                }),
-                'Đã cập nhật quyền truy cập LUMI AI.',
-              )
-            }
-            onSaveMemory={(mem, isEdit) =>
-              updateState(
-                (prev) => ({
-                  ...prev,
-                  lumi: {
-                    ...prev.lumi,
-                    memories: isEdit
-                      ? prev.lumi.memories.map((m) => (m.id === mem.id ? mem : m))
-                      : [mem, ...prev.lumi.memories],
-                  },
-                }),
-                isEdit ? 'Đã cập nhật bộ nhớ LUMI AI.' : 'Đã lưu mục ghi nhớ mới.',
-              )
-            }
-            onDeleteMemory={(id) =>
-              updateState(
-                (prev) => ({
-                  ...prev,
-                  lumi: {
-                    ...prev.lumi,
-                    memories: prev.lumi.memories.filter((m) => m.id !== id),
-                  },
-                }),
-                'Đã xóa mục ghi nhớ.',
-              )
-            }
-            onSaveDocumentRecord={(doc) =>
-              updateState((prev) => ({
-                ...prev,
-                lumi: {
-                  ...prev.lumi,
-                  documents: [doc, ...prev.lumi.documents],
-                },
-              }))
-            }
-            onQuickSaveExtractedTodo={(title, dueDate) =>
-              updateState(
-                (prev) => ({
-                  ...prev,
-                  todos: [
-                    {
-                      id: `td-${Date.now()}`,
-                      title,
-                      details: 'Trích xuất từ tài liệu qua LUMI AI',
-                      createdAt: nowInfo.isoMinute,
-                      dueDate,
-                      reminderTime: '',
-                      repeat: 'khong',
-                      importance: 'cao',
-                      status: 'chua_xong',
-                      notes: '',
-                      isSample: false,
-                    },
-                    ...prev.todos,
-                  ],
-                }),
-                `Đã lưu công việc "${title}".`,
-              )
-            }
-            onQuickSaveExtractedNote={(title, content) =>
-              updateState(
-                (prev) => ({
-                  ...prev,
-                  notes: [
-                    {
-                      id: `nt-${Date.now()}`,
-                      title,
-                      content,
-                      category: 'ghi_chu_nhanh',
-                      tags: ['tài liệu', 'lumi'],
-                      pinned: false,
-                      createdAt: nowInfo.isoMinute,
-                      updatedAt: nowInfo.isoMinute,
-                      isSample: false,
-                    },
-                    ...prev.notes,
-                  ],
-                }),
-                `Đã lưu ghi chú "${title}".`,
-              )
-            }
+            alerts={alerts}
             onNavigate={setActiveTab}
-            onNotify={pushToast}
+            onQuickCreateReport={handleQuickCreateReport}
           />
-        )}
+        );
+    }
+  };
 
-        {activeTab === 'reports' && (
-          <ReportsView
-            state={state}
-            todayStr={nowInfo.dateStr}
-            monthStr={nowInfo.monthStr}
-            isoMinute={nowInfo.isoMinute}
-          />
-        )}
-
-        {activeTab === 'settings' && (
-          <SettingsView
-            state={state}
-            onUpdateProfile={(profile) =>
-              updateState(
-                (prev) => ({ ...prev, profile }),
-                'Đã lưu cài đặt cá nhân.',
-              )
-            }
-            onResetSample={(mode) => void resetSampleData(mode)}
-            onRestoreBackup={(data) => void restoreBackup(data)}
-            onNotifyError={(msg) => pushToast('error', msg)}
-          />
-        )}
+  return (
+    <>
+      <OfflineIndicator />
+      <LayoutShell
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        state={state}
+        alerts={alerts}
+        saving={saving}
+        onToggleTheme={toggleTheme}
+        onOpenCommandPalette={() => setCommandOpen(true)}
+        onOpenLegalTab={setLegalTab}
+        searchInputRef={searchInputRef}
+      >
+        {renderView()}
       </LayoutShell>
 
-      <SmartAssistantDrawer
-        open={assistantOpen}
-        onClose={() => setAssistantOpen(false)}
-        state={state}
-        nowInfo={nowInfo}
-        onNavigate={setActiveTab}
-        onSendMessageResult={handleLumiSendMessageResult}
-        onConfirmAction={handleLumiConfirmAction}
-        onCancelAction={handleLumiCancelAction}
+      <CommandPalette
+        open={commandOpen}
+        isAdmin={isAdmin}
+        onClose={() => setCommandOpen(false)}
+        onSelect={handleCommandSelect}
       />
 
-      <OfflineIndicator />
+      <LegalSupportModal
+        openTab={legalTab}
+        onChangeTab={(tab) => setLegalTab(tab)}
+        onClose={() => setLegalTab(null)}
+      />
+
+      {/* Toast stack */}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+          {toasts.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => dismissToast(t.id)}
+              className={`max-w-sm rounded-xl border px-4 py-2.5 text-left text-xs font-medium shadow-lg ${
+                t.type === 'error'
+                  ? 'border-rose-300 bg-rose-600 text-white'
+                  : t.type === 'success'
+                    ? 'border-teal-700 bg-teal-700 text-white'
+                    : 'border-slate-300 bg-slate-900 text-white'
+              }`}
+            >
+              {t.text}
+            </button>
+          ))}
+        </div>
+      )}
     </>
+  );
+};
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AuthProvider>
+        <WorkspaceShell />
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

@@ -4,16 +4,23 @@ import {
   Check,
   Copy,
   Edit3,
+  Flame,
   Plus,
   Trash2,
 } from 'lucide-react';
 import {
   DailyDeviceLog,
+  HabitItem,
   LifeMasterState,
   PriorityLevel,
   RoutineActivity,
   RoutineCategory,
 } from '../../types/lifemaster';
+import {
+  calculateHabitStreak,
+  getHabitLast7Days,
+  getHabitWeeklyRate,
+} from '../../utils/ecosystemLogic';
 import {
   addDays,
   analyzeTimeAllocation,
@@ -32,6 +39,7 @@ interface RoutineViewProps {
   onDeleteRoutine: (id: string) => void;
   onSaveDeviceLog: (log: DailyDeviceLog) => void;
   onUpdateWakeSleep: (wakeTime: string, sleepTime: string) => void;
+  onUpdateHabits?: (habits: HabitItem[]) => void;
 }
 
 const CATEGORY_OPTIONS: Array<{ value: RoutineCategory; label: string }> = [
@@ -59,7 +67,12 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
   onDeleteRoutine,
   onSaveDeviceLog,
   onUpdateWakeSleep,
+  onUpdateHabits,
 }) => {
+  const [habitTitle, setHabitTitle] = useState('');
+  const [habitCategory, setHabitCategory] = useState<HabitItem['category']>('suc_khoe');
+  const [habitTarget, setHabitTarget] = useState('7');
+  const habits = state.habits ?? [];
   const [viewMode, setViewMode] = useState<'ngay' | 'tuan' | 'thang'>('ngay');
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [formOpen, setFormOpen] = useState(false);
@@ -751,6 +764,141 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
           </section>
         </div>
       </div>
+
+      {/* Habit Tracker Section */}
+      {onUpdateHabits && (
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Flame className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Habit Tracker — Theo dõi thói quen &amp; chuỗi ngày
+              </h3>
+            </div>
+            <span className="text-xs text-slate-500">
+              {habits.length} thói quen đang theo dõi
+            </span>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!habitTitle.trim()) return;
+              const newHabit: HabitItem = {
+                id: `hab-${Date.now()}`,
+                title: habitTitle.trim(),
+                category: habitCategory,
+                targetPerWeek: Math.max(1, Math.min(7, Number(habitTarget) || 7)),
+                completedDates: [],
+                notes: '',
+                createdAt: new Date().toISOString(),
+              };
+              onUpdateHabits([newHabit, ...habits]);
+              setHabitTitle('');
+            }}
+            className="grid grid-cols-1 gap-2 sm:grid-cols-12"
+          >
+            <input
+              value={habitTitle}
+              onChange={(e) => setHabitTitle(e.target.value)}
+              placeholder="Tên thói quen (VD: Đọc sách 20 phút, Uống 2L nước)..."
+              className="h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs sm:col-span-6"
+            />
+            <select
+              value={habitCategory}
+              onChange={(e) => setHabitCategory(e.target.value as HabitItem['category'])}
+              className="h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs sm:col-span-2"
+            >
+              <option value="suc_khoe">Sức khỏe</option>
+              <option value="hoc_tap">Học tập</option>
+              <option value="nang_suat">Năng suất</option>
+              <option value="tai_chinh">Tài chính</option>
+              <option value="tinh_than">Tinh thần</option>
+            </select>
+            <input
+              type="number"
+              min={1}
+              max={7}
+              value={habitTarget}
+              onChange={(e) => setHabitTarget(e.target.value)}
+              title="Mục tiêu số ngày/tuần"
+              className="h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-mono sm:col-span-2"
+            />
+            <button
+              type="submit"
+              className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-teal-700 px-3 text-xs font-semibold text-white hover:bg-teal-800 sm:col-span-2 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" /> Thêm
+            </button>
+          </form>
+
+          {habits.length === 0 ? (
+            <p className="text-xs text-slate-500">Chưa có thói quen nào. Hãy tạo thói quen đầu tiên để bắt đầu chuỗi streak.</p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {habits.map((h) => {
+                const doneToday = h.completedDates.includes(todayStr);
+                const streak = calculateHabitStreak(h.completedDates, todayStr);
+                const last7 = getHabitLast7Days(h.completedDates, todayStr);
+                const weeklyRate = getHabitWeeklyRate(h, todayStr);
+                return (
+                  <div
+                    key={h.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextDates = doneToday
+                              ? h.completedDates.filter((d) => d !== todayStr)
+                              : [...h.completedDates, todayStr];
+                            onUpdateHabits(habits.map((x) => (x.id === h.id ? { ...x, completedDates: nextDates } : x)));
+                          }}
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border cursor-pointer ${
+                            doneToday
+                              ? 'border-teal-700 bg-teal-700 text-white'
+                              : 'border-slate-300 dark:border-slate-600 text-transparent hover:border-teal-600'
+                          }`}
+                          aria-label={`Đánh dấu thói quen ${h.title}`}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {h.title}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {last7.map((d) => (
+                          <span
+                            key={d.date}
+                            title={`${d.date}: ${d.done ? 'Hoàn thành' : 'Chưa làm'}`}
+                            className={`h-2.5 w-2.5 rounded-full ${
+                              d.done ? 'bg-teal-600' : 'bg-slate-200 dark:bg-slate-700'
+                            }`}
+                          />
+                        ))}
+                        <span className="ml-2 font-mono text-[11px] text-slate-500">
+                          Streak {streak} ngày • {weeklyRate}% tuần
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateHabits(habits.filter((x) => x.id !== h.id))}
+                      className="rounded p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      aria-label={`Xóa thói quen ${h.title}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

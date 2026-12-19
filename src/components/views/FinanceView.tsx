@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -11,7 +11,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRightLeft, Check, Download, Edit3, Landmark, PiggyBank, Plus, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Check, Download, Edit3, Landmark, PiggyBank, Plus, ScanLine, Trash2, X } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
 import {
   Budget,
   BudgetPeriod,
@@ -79,6 +80,62 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   onSaveDebt,
   onDeleteDebt,
 }) => {
+  const { getIdToken } = useAuth();
+  const receiptInputRef = useRef<HTMLInputElement>(null);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanNotice, setScanNotice] = useState('');
+  const [scanMerchant, setScanMerchant] = useState('');
+  const [scanAmount, setScanAmount] = useState('');
+  const [scanDate, setScanDate] = useState(todayStr);
+  const [scanCategory, setScanCategory] = useState<string>(EXPENSE_CATEGORIES[0]);
+  const [scanNotes, setScanNotes] = useState('');
+
+  const handleReceiptFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setScanNotice('Vui lòng chọn tệp hình ảnh (JPG, PNG, WEBP).');
+      return;
+    }
+    setScanBusy(true);
+    setScanNotice('');
+    try {
+      const base64Image = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Không đọc được ảnh hóa đơn.'));
+        reader.readAsDataURL(file);
+      });
+      const token = await getIdToken();
+      const res = await fetch('/api/finance/scan-receipt', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ base64Image, mimeType: file.type }),
+      });
+      const json = await res.json();
+      if (!json.configured) {
+        setScanNotice(json.error || 'OPENAI_API_KEY chưa được cấu hình trên máy chủ. Bạn có thể tự nhập thông tin hóa đơn bên dưới để lưu.');
+        return;
+      }
+      if (json.error) {
+        setScanNotice(json.error);
+        return;
+      }
+      setScanMerchant(String(json.merchant || ''));
+      setScanAmount(json.totalAmount ? String(json.totalAmount) : '');
+      setScanDate(json.date && /^\d{4}-\d{2}-\d{2}$/.test(json.date) ? json.date : todayStr);
+      setScanCategory(String(json.suggestedCategory || EXPENSE_CATEGORIES[0]));
+      setScanNotes(String(json.notes || ''));
+      setScanNotice('Đã trích xuất dữ liệu hóa đơn. Vui lòng kiểm tra kỹ trước khi xác nhận lưu.');
+    } catch (err) {
+      setScanNotice(err instanceof Error ? err.message : 'Lỗi khi quét hóa đơn.');
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
   const [subTab, setSubTab] = useState<'giao_dich' | 'tai_khoan' | 'ngan_sach' | 'tiet_kiem' | 'thong_ke'>(
     'giao_dich',
   );
@@ -413,6 +470,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => {
+              setScanNotice('');
+              setScanOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-600/50 bg-teal-50/70 dark:bg-teal-950/30 px-3.5 py-2 text-xs font-medium text-teal-800 dark:text-teal-300 hover:bg-teal-100/70 whitespace-nowrap cursor-pointer"
+          >
+            <ScanLine className="w-3.5 h-3.5" /> Quét hóa đơn (AI)
+          </button>
+          <button
+            type="button"
             onClick={handleDownloadCSV}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
           >
@@ -420,6 +487,128 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Receipt Scanner Modal */}
+      {scanOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ScanLine className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Quét hóa đơn &amp; xác nhận trước khi lưu
+                </h3>
+              </div>
+              <button type="button" onClick={() => setScanOpen(false)} className="rounded p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div>
+              <input
+                ref={receiptInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleReceiptFile(f);
+                  if (receiptInputRef.current) receiptInputRef.current.value = '';
+                }}
+              />
+              <button
+                type="button"
+                disabled={scanBusy}
+                onClick={() => receiptInputRef.current?.click()}
+                className="w-full rounded-xl border border-dashed border-teal-600/60 bg-teal-50/40 py-4 text-xs font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-60 dark:bg-teal-950/20 dark:text-teal-300 cursor-pointer"
+              >
+                {scanBusy ? 'Đang phân tích ảnh hóa đơn...' : 'Chọn ảnh hóa đơn (PNG, JPG, WEBP — tối đa 10MB)'}
+              </button>
+            </div>
+            {scanNotice && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                {scanNotice}
+              </p>
+            )}
+            <div className="space-y-2.5 text-xs">
+              <input
+                value={scanMerchant}
+                onChange={(e) => setScanMerchant(e.target.value)}
+                placeholder="Tên cửa hàng / Nội dung chi..."
+                className="w-full h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 dark:border-slate-700 dark:bg-slate-800"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  value={scanAmount}
+                  onChange={(e) => setScanAmount(e.target.value)}
+                  placeholder="Số tiền (VNĐ)"
+                  className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono dark:border-slate-700 dark:bg-slate-800"
+                />
+                <input
+                  type="date"
+                  value={scanDate}
+                  onChange={(e) => setScanDate(e.target.value)}
+                  className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <select
+                value={scanCategory}
+                onChange={(e) => setScanCategory(e.target.value)}
+                className="w-full h-9 rounded-lg border border-slate-200 bg-slate-50 px-2.5 dark:border-slate-700 dark:bg-slate-800"
+              >
+                {EXPENSE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <input
+                value={scanNotes}
+                onChange={(e) => setScanNotes(e.target.value)}
+                placeholder="Ghi chú thêm..."
+                className="w-full h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setScanOpen(false)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium dark:border-slate-700 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={!scanMerchant.trim() || !(Number(scanAmount) > 0)}
+                onClick={() => {
+                  onSaveTransaction(
+                    {
+                      id: `tx-ocr-${Date.now()}`,
+                      type: 'chi',
+                      title: scanMerchant.trim(),
+                      amount: Math.round(Number(scanAmount)),
+                      dateTime: `${scanDate}T12:00`,
+                      category: scanCategory,
+                      source: scanMerchant.trim(),
+                      paymentMethod: PAYMENT_METHODS[0],
+                      accountId: state.accounts?.[0]?.id,
+                      notes: scanNotes.trim(),
+                      isSample: false,
+                    },
+                    false,
+                  );
+                  setScanOpen(false);
+                  setScanMerchant('');
+                  setScanAmount('');
+                  setScanNotes('');
+                }}
+                className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+              >
+                Xác nhận lưu giao dịch
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Transaction Form */}
       {txFormOpen && (

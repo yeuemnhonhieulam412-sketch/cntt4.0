@@ -15,10 +15,10 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'LIFE MASTER 5.0 — Quản lý Cuộc sống & LUMI AI',
+          name: 'LIFE MASTER 7.0 — LUMI AI Intelligence Workspace',
           short_name: 'LifeMaster',
           description:
-            'Trợ lý quản lý cuộc sống cá nhân toàn diện: sinh hoạt, tài chính, học tập, công việc và kế hoạch tương lai.',
+            'Nền tảng làm việc thông minh, quản lý cuộc sống, dự án, tài liệu và tạo báo cáo chuyên nghiệp tích hợp LUMI AI.',
           theme_color: '#0F766E',
           background_color: '#F8FAFC',
           display: 'standalone',

@@ -1,6 +1,6 @@
 {
-  "name": "LIFE MASTER 5.0",
-  "description": "Hệ sinh thái quản lý cuộc sống cá nhân tích hợp LUMI AI: sinh hoạt, tài chính, học tập, công việc, ghi chú, kế hoạch và trợ lý AI kết nối dữ liệu thực tế.",
+  "name": "LIFE MASTER 7.0",
+  "description": "LIFE MASTER 7.0 – Nền tảng quản lý cuộc sống và không gian làm việc thông minh tích hợp LUMI AI (OpenAI Responses API), Project Center, Document Center và Report Studio. Founder: Nguyễn Phạm Đức Huy.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Tài khoản người dùng LIFE MASTER 7.0 với vai trò RBAC (super_admin, admin, user) và giới hạn sử dụng AI.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "user"] },
+        "dailyAiLimit": { "type": "number" },
+        "dailyAiUsed": { "type": "number" },
+        "dailyAiDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "timezone": { "type": "string", "enum": ["Asia/Ho_Chi_Minh"] },
+        "currency": { "type": "string", "enum": ["VNĐ"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "dailyAiLimit", "dailyAiUsed", "dailyAiDate", "timezone", "currency", "theme", "createdAt", "updatedAt"]
+    },
+    "WorkspaceLifeData": {
+      "title": "WorkspaceLifeData",
+      "description": "Dữ liệu không gian làm việc và quản lý cuộc sống cá nhân được cô lập theo từng tài khoản.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schemaVersion": { "type": "number" },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "schemaVersion", "payload", "createdAt", "updatedAt"]
+    },
+    "ProjectRecord": {
+      "title": "ProjectRecord",
+      "description": "Dự án thuộc Project Center của người dùng.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["ke_hoach", "dang_thuc_hien", "cho_duyet", "hoan_thanh", "tam_dung"] },
+        "priority": { "type": "string", "enum": ["cao", "trung_binh", "thap"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "tags": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "status", "priority", "createdAt", "updatedAt"]
+    },
+    "DocumentRecord": {
+      "title": "DocumentRecord",
+      "description": "Siêu dữ liệu và nội dung trích xuất an toàn của tài liệu trong Document Center.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "tags": { "type": "array" },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "extractedText": { "type": "string", "maxLength": 80000 },
+        "version": { "type": "number" },
+        "pageCount": { "type": "number" },
+        "sizeBytes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "fileName", "mimeType", "category", "version", "createdAt", "updatedAt"]
+    },
+    "ReportRecord": {
+      "title": "ReportRecord",
+      "description": "Báo cáo chuyên nghiệp soạn thảo trong Report Studio.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "reportType": { "type": "string", "maxLength": 60 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 3000 },
+        "sections": { "type": "array" },
+        "headerText": { "type": "string", "maxLength": 200 },
+        "footerText": { "type": "string", "maxLength": 200 },
+        "includeToc": { "type": "boolean" },
+        "versions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "reportType", "sections", "createdAt", "updatedAt"]
+    },
+    "MemoryRecord": {
+      "title": "MemoryRecord",
+      "description": "Bộ nhớ dài hạn/ngắn hạn 6 lớp của LUMI AI cho từng người dùng.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memoryType": { "type": "string", "enum": ["conversation", "profile", "task", "project", "knowledge", "short_term"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "enabled": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memoryType", "category", "content", "enabled", "createdAt", "updatedAt"]
+    },
+    "ConversationRecord": {
+      "title": "ConversationRecord",
+      "description": "Hội thoại nhiều lượt giữa người dùng và LUMI AI.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mode": { "type": "string", "enum": ["chat", "think", "work", "research", "report", "study"] },
+        "messages": { "type": "array" },
+        "lastResponseId": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "mode", "messages", "createdAt", "updatedAt"]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Nhật ký gọi công cụ và xác nhận hành động LUMI AI (chỉ thêm mới, không sửa/xóa từ client).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actionType": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["confirmed", "cancelled", "failed", "executed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "actionType", "description", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Hồ sơ tài khoản và phân quyền RBAC riêng của từng người dùng."
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspaceLifeData" },
+      "description": "Dữ liệu quản lý cuộc sống và cấu hình cá nhân."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectRecord" },
+      "description": "Dự án thuộc Project Center."
+    },
+    "/users/{userId}/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/DocumentRecord" },
+      "description": "Tài liệu thuộc Document Center."
+    },
+    "/users/{userId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ReportRecord" },
+      "description": "Báo cáo thuộc Report Studio."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryRecord" },
+      "description": "Bộ nhớ AI 6 lớp."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/ConversationRecord" },
+      "description": "Lịch sử hội thoại LUMI AI."
+    },
+    "/users/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Nhật ký công cụ & hành động LUMI AI."
+    }
+  }
+}

@@ -799,16 +799,126 @@ export function createInitialSeedState(nowDate: Date = new Date()): LifeMasterSt
   };
 }
 
+export function createEmptyWorkspaceState(params?: {
+  name?: string;
+  email?: string;
+  avatarUrl?: string;
+  nowDate?: Date;
+}): LifeMasterState {
+  const vn = getVNNow(params?.nowDate ?? new Date());
+  const today = vn.dateStr;
+  return {
+    profile: {
+      name: params?.name || 'Người dùng LIFE MASTER',
+      email: params?.email || '',
+      avatarUrl: params?.avatarUrl || '',
+      timezone: 'Asia/Ho_Chi_Minh',
+      currency: 'VNĐ',
+      wakeTime: '06:30',
+      sleepTime: '23:00',
+      weeklyStudyGoalHours: 14,
+      monthlyStudyGoalHours: 60,
+      theme: 'light',
+      browserNotifications: false,
+    },
+    accounts: [
+      { id: 'acc-cash', name: 'Tiền mặt', accountType: 'tien_mat', initialBalance: 0, notes: '' },
+      { id: 'acc-bank', name: 'Tài khoản ngân hàng', accountType: 'ngan_hang', initialBalance: 0, notes: '' },
+    ],
+    debts: [],
+    routines: [],
+    deviceLogs: [],
+    transactions: [],
+    budgets: [],
+    savingsGoals: [],
+    subjects: [],
+    studySessions: [],
+    assignments: [],
+    studyGrades: [],
+    studyMaterials: [],
+    todos: [],
+    notes: [],
+    plans: [],
+    projects: [],
+    workspaceDocuments: [],
+    studioReports: [],
+    lumi: {
+      permissions: {
+        routine: true,
+        finance: true,
+        study: true,
+        todos: true,
+        notes: true,
+        plans: true,
+        allowMemory: true,
+        allowToolProposals: true,
+        voiceReplyEnabled: false,
+        proactiveBudgetAlerts: true,
+        proactiveStudyAlerts: true,
+        proactiveScheduleAlerts: true,
+        quietHoursStart: '22:30',
+        quietHoursEnd: '06:30',
+        dailyAiLimit: 60,
+      },
+      memories: [],
+      conversations: [
+        {
+          id: `conv-${Date.now()}`,
+          title: 'Trò chuyện cùng LUMI AI',
+          mode: 'chat',
+          createdAt: `${today}T08:00`,
+          updatedAt: `${today}T08:00`,
+          messages: [
+            {
+              id: 'msg-welcome-7',
+              role: 'assistant',
+              mode: 'chat',
+              text: 'Xin chào! Tôi là LUMI AI — trợ lý trí tuệ nhân tạo trung tâm trong LIFE MASTER 8.0. Bạn có thể trò chuyện, phân tích tài liệu, lập kế hoạch dự án, theo dõi tài chính hoặc tạo báo cáo ngay tại đây.',
+              timestamp: `${today}T08:00`,
+              sourceMode: 'local_analytics',
+            },
+          ],
+        },
+      ],
+      actionLogs: [],
+      documents: [],
+      dailyUsageCount: 0,
+      dailyUsageDate: today,
+    },
+    lastUpdated: new Date().toISOString(),
+  };
+}
+
 export function normalizeLifeMasterState(raw: Partial<LifeMasterState>): LifeMasterState {
-  const fallback = createInitialSeedState();
+  const fallback = createEmptyWorkspaceState();
   return {
     ...fallback,
     ...raw,
     profile: { ...fallback.profile, ...(raw.profile ?? {}) },
     accounts: Array.isArray(raw.accounts) && raw.accounts.length > 0 ? raw.accounts : fallback.accounts,
-    debts: Array.isArray(raw.debts) ? raw.debts : fallback.debts,
-    studyMaterials: Array.isArray(raw.studyMaterials) ? raw.studyMaterials : fallback.studyMaterials,
-    studyGrades: Array.isArray(raw.studyGrades) ? raw.studyGrades : fallback.studyGrades,
+    debts: Array.isArray(raw.debts) ? raw.debts : [],
+    routines: Array.isArray(raw.routines) ? raw.routines : [],
+    deviceLogs: Array.isArray(raw.deviceLogs) ? raw.deviceLogs : [],
+    transactions: Array.isArray(raw.transactions) ? raw.transactions : [],
+    budgets: Array.isArray(raw.budgets) ? raw.budgets : [],
+    savingsGoals: Array.isArray(raw.savingsGoals) ? raw.savingsGoals : [],
+    subjects: Array.isArray(raw.subjects) ? raw.subjects : [],
+    studySessions: Array.isArray(raw.studySessions) ? raw.studySessions : [],
+    assignments: Array.isArray(raw.assignments) ? raw.assignments : [],
+    studyGrades: Array.isArray(raw.studyGrades) ? raw.studyGrades : [],
+    studyMaterials: Array.isArray(raw.studyMaterials) ? raw.studyMaterials : [],
+    todos: Array.isArray(raw.todos) ? raw.todos : [],
+    notes: Array.isArray(raw.notes) ? raw.notes : [],
+    plans: Array.isArray(raw.plans) ? raw.plans : [],
+    projects: Array.isArray(raw.projects) ? raw.projects : [],
+    workspaceDocuments: Array.isArray(raw.workspaceDocuments) ? raw.workspaceDocuments : [],
+    studioReports: Array.isArray(raw.studioReports) ? raw.studioReports : [],
+    reportTemplates: Array.isArray(raw.reportTemplates) ? raw.reportTemplates : [],
+    habits: Array.isArray(raw.habits) ? raw.habits : [],
+    flashcards: Array.isArray(raw.flashcards) ? raw.flashcards : [],
+    pomodoroSessions: Array.isArray(raw.pomodoroSessions) ? raw.pomodoroSessions : [],
+    automationRules: Array.isArray(raw.automationRules) ? raw.automationRules : [],
+    knowledgeBookmarks: Array.isArray(raw.knowledgeBookmarks) ? raw.knowledgeBookmarks : [],
     lumi: {
       ...fallback.lumi,
       ...(raw.lumi ?? {}),
@@ -816,7 +926,7 @@ export function normalizeLifeMasterState(raw: Partial<LifeMasterState>): LifeMas
         ...fallback.lumi.permissions,
         ...(raw.lumi?.permissions ?? {}),
       },
-      memories: Array.isArray(raw.lumi?.memories) ? raw.lumi.memories : fallback.lumi.memories,
+      memories: Array.isArray(raw.lumi?.memories) ? raw.lumi.memories : [],
       conversations:
         Array.isArray(raw.lumi?.conversations) && raw.lumi.conversations.length > 0
           ? raw.lumi.conversations
