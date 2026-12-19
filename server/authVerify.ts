@@ -1,9 +1,13 @@
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
-
-export const FOUNDER_EMAIL = 'yeuemnhonhieulam4.12@gmail.com';
+import {
+  evaluateCallerAccess,
+  getConfiguredFounderEmail,
+  type CallerAccessResult,
+} from './rbac.ts';
+import { recordSecurityAudit } from './securityAudit.ts';
 
 const adminApp = getApps().length
   ? getApp()
@@ -11,11 +15,7 @@ const adminApp = getApps().length
 
 const adminAuth = getAuth(adminApp);
 
-export interface VerifiedCaller {
-  uid: string;
-  email: string;
-  emailVerified: boolean;
-  isFounder: boolean;
+export interface VerifiedCaller extends CallerAccessResult {
   name?: string;
 }
 
@@ -29,14 +29,22 @@ export async function verifyBearerToken(req: Request): Promise<VerifiedCaller | 
     return null;
   }
   try {
+    // verifyIdToken() validates the cryptographic signature & requires no IAM role.
     const decoded = await adminAuth.verifyIdToken(token);
-    const email = typeof decoded.email === 'string' ? decoded.email : '';
-    const emailVerified = decoded.email_verified === true;
+    const founderEmail = getConfiguredFounderEmail(process.env);
+    const access = evaluateCallerAccess(
+      {
+        uid: decoded.uid,
+        email: typeof decoded.email === 'string' ? decoded.email : '',
+        email_verified: decoded.email_verified === true,
+        name: typeof decoded.name === 'string' ? decoded.name : undefined,
+        role: (decoded as Record<string, unknown>).role,
+        founder: (decoded as Record<string, unknown>).founder,
+      },
+      founderEmail,
+    );
     return {
-      uid: decoded.uid,
-      email,
-      emailVerified,
-      isFounder: emailVerified && email.toLowerCase() === FOUNDER_EMAIL.toLowerCase(),
+      ...access,
       name: typeof decoded.name === 'string' ? decoded.name : undefined,
     };
   } catch {
@@ -47,6 +55,40 @@ export async function verifyBearerToken(req: Request): Promise<VerifiedCaller | 
 export async function requireVerifiedCaller(req: Request): Promise<VerifiedCaller | null> {
   const caller = await verifyBearerToken(req);
   if (!caller || !caller.emailVerified) {
+    return null;
+  }
+  return caller;
+}
+
+export async function requireSuperAdmin(
+  req: Request,
+  res: Response,
+): Promise<VerifiedCaller | null> {
+  const caller = await verifyBearerToken(req);
+  if (!caller || !caller.emailVerified) {
+    recordSecurityAudit({
+      eventType: 'admin_access_denied',
+      targetPath: req.originalUrl || req.path,
+      status: 'denied',
+      detail: 'Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).',
+    });
+    res.status(401).json({
+      error: 'Yêu cầu đăng nhập bằng tài khoản đã xác minh email để truy cập khu vực quản trị.',
+    });
+    return null;
+  }
+  if (!caller.isSuperAdmin) {
+    recordSecurityAudit({
+      eventType: 'admin_access_denied',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: req.originalUrl || req.path,
+      status: 'denied',
+      detail: `Tài khoản vai trò "${caller.role}" bị từ chối truy cập API Super Admin (HTTP 403).`,
+    });
+    res.status(403).json({
+      error: 'Truy cập bị từ chối (HTTP 403). Chỉ tài khoản Super Admin đã xác minh mới có quyền thực hiện thao tác này.',
+    });
     return null;
   }
   return caller;

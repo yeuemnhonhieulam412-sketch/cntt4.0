@@ -19,11 +19,35 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { auth, db, googleProvider } from '../firebase';
-import type { UserAccountRecord } from '../types/lifemaster';
+import type { UserAccountRecord, UserRole } from '../types/lifemaster';
 import { getVNNow } from '../utils/calculations';
 import { logFirestoreError, OperationType } from '../utils/firestoreErrors';
 
-export const FOUNDER_EMAIL = 'yeuemnhonhieulam4.12@gmail.com';
+export type ClaimSource = 'custom_claim' | 'founder_env_match' | 'none';
+
+export interface VerifiedAccessState {
+  claimRole: UserRole | null;
+  claimSource: ClaimSource;
+  isFounder: boolean;
+  isSuperAdmin: boolean;
+  isAdmin: boolean;
+  founderDisplayName: string | null;
+  founderEnvConfigured: boolean;
+  customClaimActive: boolean;
+  backendVerified: boolean;
+}
+
+const DEFAULT_ACCESS: VerifiedAccessState = {
+  claimRole: null,
+  claimSource: 'none',
+  isFounder: false,
+  isSuperAdmin: false,
+  isAdmin: false,
+  founderDisplayName: null,
+  founderEnvConfigured: false,
+  customClaimActive: false,
+  backendVerified: false,
+};
 
 interface AuthContextValue {
   user: User | null;
@@ -34,10 +58,12 @@ interface AuthContextValue {
   isFounder: boolean;
   isAdmin: boolean;
   isSuperAdmin: boolean;
+  access: VerifiedAccessState;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
-  getIdToken: () => Promise<string | null>;
+  getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
   refreshAccount: () => Promise<void>;
+  refreshAccess: (forceRefreshToken?: boolean) => Promise<VerifiedAccessState>;
   updateAccountTheme: (theme: 'light' | 'dark') => Promise<void>;
   updateAccountDisplayName: (displayName: string) => Promise<void>;
   incrementDailyAiUsage: () => Promise<boolean>;
@@ -49,15 +75,73 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [account, setAccount] = useState<UserAccountRecord | null>(null);
+  const [access, setAccess] = useState<VerifiedAccessState>(DEFAULT_ACCESS);
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  /**
+   * Verifies privileges strictly via Firebase Auth Custom Claims and the backend
+   * /api/admin/me endpoint (which checks FOUNDER_ADMIN_EMAIL + email_verified).
+   * Never trusts displayName, localStorage, or Firestore role fields.
+   */
+  const verifyServerAccess = useCallback(
+    async (fbUser: User, forceRefresh = false): Promise<VerifiedAccessState> => {
+      try {
+        const tokenResult = await fbUser.getIdTokenResult(forceRefresh);
+        const rawClaimRole = tokenResult.claims.role;
+        const localClaimRole: UserRole | null =
+          rawClaimRole === 'super_admin' || rawClaimRole === 'admin' || rawClaimRole === 'user'
+            ? rawClaimRole
+            : null;
+
+        const resp = await fetch('/api/admin/me', {
+          headers: { Authorization: `Bearer ${tokenResult.token}` },
+        });
+        if (!resp.ok) {
+          const isSuper = fbUser.emailVerified && localClaimRole === 'super_admin';
+          const fallback: VerifiedAccessState = {
+            ...DEFAULT_ACCESS,
+            claimRole: localClaimRole,
+            claimSource: isSuper || localClaimRole === 'admin' ? 'custom_claim' : 'none',
+            isSuperAdmin: isSuper,
+            isAdmin: isSuper || (fbUser.emailVerified && localClaimRole === 'admin'),
+            customClaimActive: isSuper,
+          };
+          setAccess(fallback);
+          return fallback;
+        }
+        const data = (await resp.json()) as Partial<VerifiedAccessState>;
+        const next: VerifiedAccessState = {
+          claimRole:
+            data.claimRole === 'super_admin' || data.claimRole === 'admin' || data.claimRole === 'user'
+              ? data.claimRole
+              : null,
+          claimSource:
+            data.claimSource === 'custom_claim' || data.claimSource === 'founder_env_match'
+              ? data.claimSource
+              : 'none',
+          isFounder: Boolean(data.isFounder),
+          isSuperAdmin: Boolean(data.isSuperAdmin),
+          isAdmin: Boolean(data.isAdmin),
+          founderDisplayName: typeof data.founderDisplayName === 'string' ? data.founderDisplayName : null,
+          founderEnvConfigured: Boolean(data.founderEnvConfigured),
+          customClaimActive: Boolean(data.customClaimActive),
+          backendVerified: true,
+        };
+        setAccess(next);
+        return next;
+      } catch {
+        setAccess(DEFAULT_ACCESS);
+        return DEFAULT_ACCESS;
+      }
+    },
+    [],
+  );
+
   const provisionOrLoadAccount = useCallback(async (fbUser: User): Promise<UserAccountRecord | null> => {
     const userRef = doc(db, 'users', fbUser.uid);
     const today = getVNNow().dateStr;
-    const isFounderEmail =
-      fbUser.emailVerified && (fbUser.email ?? '').toLowerCase() === FOUNDER_EMAIL.toLowerCase();
 
     try {
       const snap = await getDoc(userRef);
@@ -69,7 +153,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           displayName: String(data.displayName ?? fbUser.displayName ?? 'Người dùng'),
           avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : fbUser.photoURL ?? '',
           role: (data.role === 'super_admin' || data.role === 'admin' ? data.role : 'user'),
-          dailyAiLimit: Number(data.dailyAiLimit ?? (isFounderEmail ? 500 : 60)),
+          dailyAiLimit: Number(data.dailyAiLimit ?? 60),
           dailyAiUsed: data.dailyAiDate === today ? Number(data.dailyAiUsed ?? 0) : 0,
           dailyAiDate: String(data.dailyAiDate ?? today),
           timezone: 'Asia/Ho_Chi_Minh',
@@ -83,8 +167,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return null;
       }
 
-      const initialRole = isFounderEmail ? 'super_admin' : 'user';
-      const initialLimit = isFounderEmail ? 500 : 60;
+      // Every newly created profile document strictly defaults to role = 'user'.
+      // Super Admin privileges come exclusively from verified Custom Claims / FOUNDER_ADMIN_EMAIL.
       const safeName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'Người dùng LIFE MASTER').slice(0, 120);
       const safeAvatar = (fbUser.photoURL || '').slice(0, 500);
 
@@ -93,8 +177,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: fbUser.email ?? '',
         displayName: safeName,
         ...(safeAvatar ? { avatarUrl: safeAvatar } : {}),
-        role: initialRole,
-        dailyAiLimit: initialLimit,
+        role: 'user',
+        dailyAiLimit: 60,
         dailyAiUsed: 0,
         dailyAiDate: today,
         timezone: 'Asia/Ho_Chi_Minh',
@@ -109,8 +193,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: fbUser.email ?? '',
         displayName: safeName,
         avatarUrl: safeAvatar,
-        role: initialRole,
-        dailyAiLimit: initialLimit,
+        role: 'user',
+        dailyAiLimit: 60,
         dailyAiUsed: 0,
         dailyAiDate: today,
         timezone: 'Asia/Ho_Chi_Minh',
@@ -129,15 +213,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(fbUser);
       setAuthError(null);
       if (fbUser) {
-        const acc = await provisionOrLoadAccount(fbUser);
+        const [acc] = await Promise.all([
+          provisionOrLoadAccount(fbUser),
+          verifyServerAccess(fbUser),
+        ]);
         setAccount(acc);
       } else {
         setAccount(null);
+        setAccess(DEFAULT_ACCESS);
       }
       setAuthReady(true);
     });
     return () => unsub();
-  }, [provisionOrLoadAccount]);
+  }, [provisionOrLoadAccount, verifyServerAccess]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthBusy(true);
@@ -145,8 +233,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       if (cred.user) {
-        const acc = await provisionOrLoadAccount(cred.user);
+        const [acc] = await Promise.all([
+          provisionOrLoadAccount(cred.user),
+          verifyServerAccess(cred.user, true),
+        ]);
         setAccount(acc);
+        cred.user
+          .getIdToken()
+          .then((tok) =>
+            fetch('/api/activity/log', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+              body: JSON.stringify({ eventType: 'login', moduleName: 'auth', status: 'success' }),
+            }),
+          )
+          .catch(() => {});
       }
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
@@ -160,61 +261,92 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setAuthBusy(false);
     }
-  }, [provisionOrLoadAccount]);
+  }, [provisionOrLoadAccount, verifyServerAccess]);
 
   const signOut = useCallback(async () => {
     setAuthBusy(true);
     try {
+      if (auth.currentUser) {
+        const tok = await auth.currentUser.getIdToken().catch(() => null);
+        if (tok) {
+          await fetch('/api/activity/log', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+            body: JSON.stringify({ eventType: 'logout', moduleName: 'auth', status: 'success' }),
+          }).catch(() => {});
+        }
+      }
       await firebaseSignOut(auth);
       setAccount(null);
       setUser(null);
+      setAccess(DEFAULT_ACCESS);
     } finally {
       setAuthBusy(false);
     }
   }, []);
 
-  const getIdToken = useCallback(async () => {
+  const getIdToken = useCallback(async (forceRefresh = false) => {
     if (!auth.currentUser) return null;
     try {
-      return await auth.currentUser.getIdToken();
+      return await auth.currentUser.getIdToken(forceRefresh);
     } catch {
       return null;
     }
   }, []);
 
+  const refreshAccess = useCallback(
+    async (forceRefreshToken = true): Promise<VerifiedAccessState> => {
+      if (!auth.currentUser) {
+        setAccess(DEFAULT_ACCESS);
+        return DEFAULT_ACCESS;
+      }
+      return verifyServerAccess(auth.currentUser, forceRefreshToken);
+    },
+    [verifyServerAccess],
+  );
+
   const refreshAccount = useCallback(async () => {
     if (!auth.currentUser) return;
-    const acc = await provisionOrLoadAccount(auth.currentUser);
+    const [acc] = await Promise.all([
+      provisionOrLoadAccount(auth.currentUser),
+      verifyServerAccess(auth.currentUser),
+    ]);
     if (acc) setAccount(acc);
-  }, [provisionOrLoadAccount]);
+  }, [provisionOrLoadAccount, verifyServerAccess]);
 
-  const updateAccountTheme = useCallback(async (theme: 'light' | 'dark') => {
-    if (!auth.currentUser || !account) return;
-    try {
-      await updateDoc(doc(db, 'users', auth.currentUser.uid), {
-        theme,
-        updatedAt: serverTimestamp(),
-      });
-      setAccount((prev) => (prev ? { ...prev, theme } : prev));
-    } catch (err) {
-      logFirestoreError(err, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
-    }
-  }, [account]);
+  const updateAccountTheme = useCallback(
+    async (theme: 'light' | 'dark') => {
+      if (!auth.currentUser || !account) return;
+      try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+          theme,
+          updatedAt: serverTimestamp(),
+        });
+        setAccount((prev) => (prev ? { ...prev, theme } : prev));
+      } catch (err) {
+        logFirestoreError(err, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
+      }
+    },
+    [account],
+  );
 
-  const updateAccountDisplayName = useCallback(async (displayName: string) => {
-    if (!auth.currentUser || !account) return;
-    const clean = displayName.trim().slice(0, 120);
-    if (!clean) return;
-    try {
-      await updateDoc(doc(db, 'users', auth.currentUser.uid), {
-        displayName: clean,
-        updatedAt: serverTimestamp(),
-      });
-      setAccount((prev) => (prev ? { ...prev, displayName: clean } : prev));
-    } catch (err) {
-      logFirestoreError(err, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
-    }
-  }, [account]);
+  const updateAccountDisplayName = useCallback(
+    async (displayName: string) => {
+      if (!auth.currentUser || !account) return;
+      const clean = displayName.trim().slice(0, 120);
+      if (!clean) return;
+      try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+          displayName: clean,
+          updatedAt: serverTimestamp(),
+        });
+        setAccount((prev) => (prev ? { ...prev, displayName: clean } : prev));
+      } catch (err) {
+        logFirestoreError(err, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
+      }
+    },
+    [account],
+  );
 
   const incrementDailyAiUsage = useCallback(async (): Promise<boolean> => {
     if (!auth.currentUser || !account) return true;
@@ -254,50 +386,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await deleteUser(auth.currentUser);
       setAccount(null);
       setUser(null);
+      setAccess(DEFAULT_ACCESS);
     } finally {
       setAuthBusy(false);
     }
   }, []);
 
-  const value = useMemo<AuthContextValue>(() => {
-    const isFounder =
-      Boolean(user?.emailVerified) &&
-      (user?.email ?? '').toLowerCase() === FOUNDER_EMAIL.toLowerCase();
-    const isSuperAdmin = isFounder || account?.role === 'super_admin';
-    const isAdmin = isSuperAdmin || account?.role === 'admin';
-    return {
+  const value = useMemo<AuthContextValue>(
+    () => ({
       user,
       account,
       authReady,
       authBusy,
       authError,
-      isFounder,
-      isAdmin,
-      isSuperAdmin,
+      isFounder: access.isFounder,
+      isAdmin: access.isAdmin,
+      isSuperAdmin: access.isSuperAdmin,
+      access,
       signInWithGoogle,
       signOut,
       getIdToken,
       refreshAccount,
+      refreshAccess,
       updateAccountTheme,
       updateAccountDisplayName,
       incrementDailyAiUsage,
       deleteAccountAndData,
-    };
-  }, [
-    user,
-    account,
-    authReady,
-    authBusy,
-    authError,
-    signInWithGoogle,
-    signOut,
-    getIdToken,
-    refreshAccount,
-    updateAccountTheme,
-    updateAccountDisplayName,
-    incrementDailyAiUsage,
-    deleteAccountAndData,
-  ]);
+    }),
+    [
+      user,
+      account,
+      authReady,
+      authBusy,
+      authError,
+      access,
+      signInWithGoogle,
+      signOut,
+      getIdToken,
+      refreshAccount,
+      refreshAccess,
+      updateAccountTheme,
+      updateAccountDisplayName,
+      incrementDailyAiUsage,
+      deleteAccountAndData,
+    ],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

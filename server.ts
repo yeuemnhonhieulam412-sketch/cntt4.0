@@ -17,7 +17,30 @@ import {
   createInitialSeedState,
   normalizeLifeMasterState,
 } from './src/utils/seedData.ts';
-import { requireVerifiedCaller } from './server/authVerify.ts';
+import { requireSuperAdmin, requireVerifiedCaller } from './server/authVerify.ts';
+import {
+  FOUNDER_FULL_NAME,
+  FOUNDER_TRANSFER_PHRASE,
+  getConfiguredFounderEmail,
+  validateFounderTransferRequest,
+  validateRoleChangeRequest,
+} from './server/rbac.ts';
+import {
+  ALLOWED_ACTIVITY_TYPES,
+  canActorManageTargetAccount,
+  sanitizeSystemConfigPatch,
+  validateActionReason,
+  validateResetEmailInput,
+  type ActivityEventType,
+} from './server/founderControl.ts';
+import {
+  getBootstrapLock,
+  getSystemConfig,
+  listActivityLogs,
+  recordActivityLog,
+  saveSystemConfig,
+} from './server/founderStore.ts';
+import { listSecurityAuditLogs, recordSecurityAudit } from './server/securityAudit.ts';
 import {
   getAiProvidersOverview,
   getOpenAIConfigStatus,
@@ -209,6 +232,521 @@ async function startServer() {
 
   app.get('/api/system/ai-providers', (_req, res) => {
     res.json(getAiProvidersOverview());
+  });
+
+  // ============================================================================
+  // Founder Super Admin Lock & Admin Security Endpoints
+  // Strictly verified via Firebase ID token Custom Claims + FOUNDER_ADMIN_EMAIL.
+  // Never trusts displayName, localStorage, body UID, or Firestore role field.
+  // ============================================================================
+  app.get('/api/admin/me', async (req, res) => {
+    const caller = await requireVerifiedCaller(req);
+    if (!caller) {
+      res.status(401).json({
+        error: 'Chưa xác thực hoặc email chưa được xác minh.',
+      });
+      return;
+    }
+    const founderEmail = getConfiguredFounderEmail(process.env);
+    res.json({
+      uid: caller.uid,
+      emailVerified: caller.emailVerified,
+      role: caller.role,
+      claimRole: caller.claimRole,
+      claimSource: caller.claimSource,
+      isFounder: caller.isFounder,
+      isSuperAdmin: caller.isSuperAdmin,
+      isAdmin: caller.isAdmin,
+      founderDisplayName: caller.isFounder ? FOUNDER_FULL_NAME : null,
+      founderEnvConfigured: Boolean(founderEmail),
+      customClaimActive: caller.claimRole === 'super_admin',
+      adminSdkClaimProvisioning: 'awaiting_project_ownership_confirmation',
+    });
+  });
+
+  app.post('/api/admin/security/verify-founder', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+
+    const founderEmail = getConfiguredFounderEmail(process.env);
+    const hasSuperClaim = caller.claimRole === 'super_admin';
+    recordSecurityAudit({
+      eventType: 'founder_verify_check',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: '/api/admin/security/verify-founder',
+      status: hasSuperClaim ? 'allowed' : 'blocked_missing_iam',
+      detail: hasSuperClaim
+        ? 'Đã xác minh Custom Claim role="super_admin" hợp lệ trên token.'
+        : 'Khớp FOUNDER_ADMIN_EMAIL nhưng token chưa có Custom Claim role="super_admin" (chờ xác nhận quyền IAM để chạy setCustomUserClaims).',
+    });
+
+    res.json({
+      ok: true,
+      role: caller.role,
+      claimRole: caller.claimRole,
+      claimSource: caller.claimSource,
+      isFounder: caller.isFounder,
+      founderDisplayName: caller.isFounder ? FOUNDER_FULL_NAME : null,
+      founderEnvConfigured: Boolean(founderEmail),
+      customClaimActive: hasSuperClaim,
+      message: hasSuperClaim
+        ? 'Tài khoản đã được khóa bảo vệ bằng Firebase Custom Claim role="super_admin".'
+        : 'Tài khoản khớp biến môi trường FOUNDER_ADMIN_EMAIL và đã xác minh email. Để gắn Custom Claim role="super_admin" bằng Firebase Admin SDK, cần xác nhận quyền sở hữu dự án Firebase và cấp quyền IAM roles/firebaseauth.admin cho máy chủ.',
+    });
+  });
+
+  app.get('/api/admin/users', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+
+    recordSecurityAudit({
+      eventType: 'admin_users_list_attempt',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: '/api/admin/users',
+      status: 'blocked_missing_iam',
+      detail: 'Yêu cầu liệt kê Firebase Auth users bị tạm khóa cho tới khi xác nhận quyền sở hữu dự án và IAM.',
+    });
+
+    res.status(501).json({
+      error:
+        'Chức năng liệt kê toàn bộ tài khoản Firebase Authentication qua Firebase Admin SDK chưa thể thực thi khi chưa xác nhận quyền sở hữu dự án Firebase và cấp quyền IAM (roles/firebaseauth.viewer). Không trả về dữ liệu giả lập.',
+      code: 'ADMIN_SDK_IAM_CONFIRMATION_REQUIRED',
+    });
+  });
+
+  app.post('/api/admin/roles/update', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+
+    const validation = validateRoleChangeRequest({
+      caller,
+      targetUid: req.body?.targetUid,
+      targetRole: req.body?.targetRole,
+    });
+    if (!validation.ok) {
+      recordSecurityAudit({
+        eventType: 'role_change_attempt',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        targetPath: '/api/admin/roles/update',
+        status: 'invalid_request',
+        detail: validation.error || 'Yêu cầu thay đổi vai trò không hợp lệ.',
+      });
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    recordSecurityAudit({
+      eventType: 'role_change_attempt',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: '/api/admin/roles/update',
+      status: 'blocked_missing_iam',
+      detail: `Đã xác thực yêu cầu đổi vai trò cho ${validation.targetUid} -> ${validation.targetRole}, chờ quyền IAM roles/firebaseauth.admin để gọi setCustomUserClaims.`,
+    });
+
+    res.status(501).json({
+      error:
+        'Yêu cầu hợp lệ nhưng máy chủ chưa được kích hoạt ghi Custom Claims (setCustomUserClaims) vì cần xác nhận quyền sở hữu dự án Firebase và cấp IAM roles/firebaseauth.admin.',
+      code: 'ADMIN_SDK_IAM_CONFIRMATION_REQUIRED',
+    });
+  });
+
+  app.post('/api/admin/founder/transfer', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+
+    const founderEmail = getConfiguredFounderEmail(process.env);
+    const validation = validateFounderTransferRequest({
+      caller,
+      configuredFounderEmail: founderEmail,
+      currentEmailConfirmation: req.body?.currentEmailConfirmation,
+      newEmail: req.body?.newEmail,
+      confirmPhrase: req.body?.confirmPhrase,
+    });
+    if (!validation.ok) {
+      recordSecurityAudit({
+        eventType: 'founder_transfer_request',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        targetPath: '/api/admin/founder/transfer',
+        status: 'invalid_request',
+        detail: validation.error || 'Xác nhận chuyển đổi email chủ sở hữu không hợp lệ.',
+      });
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    recordSecurityAudit({
+      eventType: 'founder_transfer_request',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: '/api/admin/founder/transfer',
+      status: 'blocked_missing_iam',
+      detail: `Yêu cầu chuyển giao Founder đã qua kiểm tra xác nhận "${FOUNDER_TRANSFER_PHRASE}". Chờ cập nhật biến môi trường FOUNDER_ADMIN_EMAIL và quyền IAM.`,
+    });
+
+    res.status(501).json({
+      error:
+        'Đã xác nhận đầy đủ thông tin chuyển đổi. Để hoàn tất an toàn: (1) Cập nhật biến môi trường FOUNDER_ADMIN_EMAIL trên máy chủ sang Gmail mới, (2) Thu hồi Custom Claim cũ và cấp claim role="super_admin" cho tài khoản mới qua Admin SDK sau khi xác nhận IAM.',
+      code: 'FOUNDER_TRANSFER_REQUIRES_ENV_AND_IAM',
+    });
+  });
+
+  app.get('/api/admin/audit-logs', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const rawLimit = Number(req.query.limit ?? 80);
+    const limitCount = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.round(rawLimit))) : 80;
+    res.json({
+      ok: true,
+      logs: listSecurityAuditLogs({
+        eventType: typeof req.query.eventType === 'string' ? req.query.eventType : '',
+        status: typeof req.query.status === 'string' ? req.query.status : '',
+        query: typeof req.query.q === 'string' ? req.query.q : '',
+        limit: limitCount,
+      }),
+    });
+  });
+
+  app.get('/api/admin/overview', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const founderEmail = getConfiguredFounderEmail(process.env);
+    const aiProviders = getAiProvidersOverview();
+    const auditLogs = listSecurityAuditLogs({ limit: 200 });
+    const activityLogs = listActivityLogs({ limit: 200 });
+    const deniedCount = auditLogs.filter((l) => l.status === 'denied').length;
+    const blockedIamCount = auditLogs.filter((l) => l.status === 'blocked_missing_iam').length;
+
+    res.json({
+      ok: true,
+      founder: {
+        verified: caller.isFounder,
+        displayName: caller.isFounder ? FOUNDER_FULL_NAME : null,
+        claimRole: caller.claimRole,
+        claimFounder: caller.claimFounder,
+        claimSource: caller.claimSource,
+        founderEnvConfigured: Boolean(founderEmail),
+        bootstrapLock: getBootstrapLock(),
+      },
+      system: {
+        version: 'LIFE MASTER 8.0',
+        uptimeSeconds: Math.round(process.uptime()),
+        timezone: 'Asia/Ho_Chi_Minh',
+        currency: 'VNĐ',
+        firebaseProjectConfigured: true,
+        realtimeDatabaseConfigured: false,
+        adminSdkIamStatus: 'awaiting_project_ownership_confirmation',
+        aiProviders,
+      },
+      counters: {
+        securityDeniedCount: deniedCount,
+        blockedIamCount,
+        activityEventCount: activityLogs.length,
+        auditEventCount: auditLogs.length,
+      },
+      config: getSystemConfig(),
+    });
+  });
+
+  app.post('/api/admin/bootstrap-founder', async (req, res) => {
+    const caller = await requireVerifiedCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Yêu cầu đăng nhập bằng tài khoản đã xác minh email.' });
+      return;
+    }
+    const founderEmail = getConfiguredFounderEmail(process.env);
+    if (!founderEmail) {
+      recordSecurityAudit({
+        eventType: 'founder_bootstrap_attempt',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        targetPath: '/api/admin/bootstrap-founder',
+        status: 'invalid_request',
+        detail: 'Biến môi trường FOUNDER_ADMIN_EMAIL chưa được cấu hình.',
+      });
+      res.status(503).json({
+        error: 'FOUNDER_ADMIN_EMAIL chưa được cấu hình trên máy chủ. Không thể bootstrap.',
+      });
+      return;
+    }
+    if (!caller.isFounder) {
+      recordSecurityAudit({
+        eventType: 'founder_bootstrap_attempt',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        targetPath: '/api/admin/bootstrap-founder',
+        status: 'denied',
+        detail: 'Tài khoản không khớp FOUNDER_ADMIN_EMAIL cố gọi bootstrap Founder (HTTP 403).',
+      });
+      res.status(403).json({
+        error: 'Truy cập bị từ chối (HTTP 403). Chỉ Gmail chủ sở hữu đã xác minh mới được phép bootstrap.',
+      });
+      return;
+    }
+    const lock = getBootstrapLock();
+    if (lock.locked) {
+      res.status(409).json({
+        error: 'Quá trình bootstrap Founder đã được khóa trước đó.',
+        lock,
+      });
+      return;
+    }
+
+    recordSecurityAudit({
+      eventType: 'founder_bootstrap_attempt',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: '/api/admin/bootstrap-founder',
+      targetUid: caller.uid,
+      status: 'blocked_missing_iam',
+      detail: 'Email Founder khớp & đã xác minh. Chờ xác nhận quyền sở hữu dự án Firebase và IAM roles/firebaseauth.admin để gán Custom Claims { role: "super_admin", founder: true }.',
+    });
+
+    res.status(501).json({
+      error:
+        'Đã xác minh chính xác tài khoản Founder nhưng chưa thể gán Custom Claims { role: "super_admin", founder: true } vì cần xác nhận quyền sở hữu dự án Firebase và cấp IAM roles/firebaseauth.admin cho backend.',
+      code: 'ADMIN_SDK_IAM_CONFIRMATION_REQUIRED',
+      founderUid: caller.uid,
+      founderDisplayName: FOUNDER_FULL_NAME,
+    });
+  });
+
+  app.get('/api/admin/config', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    res.json({ ok: true, config: getSystemConfig() });
+  });
+
+  app.put('/api/admin/config', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const result = sanitizeSystemConfigPatch(req.body, getSystemConfig(), caller.uid);
+    if (!result.ok || !result.config) {
+      res.status(400).json({ error: result.error || 'Cấu hình không hợp lệ.' });
+      return;
+    }
+    const saved = saveSystemConfig(result.config);
+    recordSecurityAudit({
+      eventType: 'system_config_updated',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: '/api/admin/config',
+      status: 'allowed',
+      reason: 'Cập nhật cấu hình vận hành không chứa khóa bí mật',
+      detail: `Hạn mức AI mặc định: ${saved.defaultDailyAiLimit}, bảo trì: ${saved.maintenanceMode ? 'bật' : 'tắt'}, đăng ký mới: ${saved.allowNewSignups ? 'mở' : 'khóa'}.`,
+    });
+    res.json({ ok: true, config: saved });
+  });
+
+  app.get('/api/admin/backup', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const backup = {
+      exportedAt: new Date().toISOString(),
+      version: 'LIFE MASTER 8.0',
+      note: 'Bản sao lưu quản trị không chứa mật khẩu, token, khóa API hoặc nội dung tài chính/ghi chú riêng tư của người dùng.',
+      config: getSystemConfig(),
+      bootstrapLock: getBootstrapLock(),
+      auditLogs: listSecurityAuditLogs({ limit: 200 }),
+      activityLogs: listActivityLogs({ limit: 200 }),
+    };
+    recordSecurityAudit({
+      eventType: 'admin_backup_exported',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: '/api/admin/backup',
+      status: 'allowed',
+      detail: `Xuất sao lưu quản trị (${backup.auditLogs.length} audit logs, ${backup.activityLogs.length} activity logs).`,
+    });
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="lifemaster-founder-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+    );
+    res.send(JSON.stringify(backup, null, 2));
+  });
+
+  app.post('/api/admin/password/send-reset', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const emailCheck = validateResetEmailInput(req.body?.email);
+    const reasonCheck = validateActionReason(req.body?.reason);
+    if (!emailCheck.ok || !emailCheck.email) {
+      res.status(400).json({ error: emailCheck.error });
+      return;
+    }
+    if (!reasonCheck.ok || !reasonCheck.reason) {
+      res.status(400).json({ error: reasonCheck.error });
+      return;
+    }
+
+    recordSecurityAudit({
+      eventType: 'password_reset_request',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: '/api/admin/password/send-reset',
+      reason: reasonCheck.reason,
+      status: 'blocked_missing_iam',
+      detail: 'Yêu cầu tạo/gửi liên kết đặt lại mật khẩu hợp lệ (chờ Admin SDK IAM & provider Email/Password nếu có). Không gửi mật khẩu văn bản thuần.',
+    });
+
+    res.status(501).json({
+      error:
+        'Chức năng tạo liên kết đặt lại mật khẩu từ backend (generatePasswordResetLink) cần xác nhận quyền sở hữu dự án Firebase và IAM roles/firebaseauth.admin. Lưu ý: tài khoản Google Sign-In không dùng mật khẩu cục bộ nên cần đổi trực tiếp tại tài khoản Google.',
+      code: 'ADMIN_SDK_IAM_CONFIRMATION_REQUIRED',
+    });
+  });
+
+  app.post('/api/admin/accounts/:uid/lock', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const targetUid = String(req.params.uid || '').trim();
+    const targetCheck = canActorManageTargetAccount({
+      actor: caller,
+      targetUid,
+      targetIsFounder: req.body?.targetIsFounder === true,
+    });
+    const reasonCheck = validateActionReason(req.body?.reason);
+    if (!targetCheck.ok) {
+      res.status(400).json({ error: targetCheck.error });
+      return;
+    }
+    if (!reasonCheck.ok || !reasonCheck.reason) {
+      res.status(400).json({ error: reasonCheck.error });
+      return;
+    }
+
+    recordSecurityAudit({
+      eventType: 'account_lock_attempt',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: `/api/admin/accounts/${targetUid}/lock`,
+      targetUid,
+      reason: reasonCheck.reason,
+      status: 'blocked_missing_iam',
+      detail: 'Đã kiểm tra điều kiện khóa tài khoản an toàn (chờ Admin SDK IAM roles/firebaseauth.admin để vô hiệu hóa tài khoản).',
+    });
+
+    res.status(501).json({
+      error:
+        'Đã xác thực yêu cầu khóa tài khoản, nhưng cần xác nhận quyền sở hữu dự án Firebase và cấp IAM roles/firebaseauth.admin để thực thi updateUser({ disabled: true }).',
+      code: 'ADMIN_SDK_IAM_CONFIRMATION_REQUIRED',
+    });
+  });
+
+  app.post('/api/admin/accounts/:uid/unlock', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const targetUid = String(req.params.uid || '').trim();
+    const targetCheck = canActorManageTargetAccount({
+      actor: caller,
+      targetUid,
+      targetIsFounder: false,
+    });
+    const reasonCheck = validateActionReason(req.body?.reason);
+    if (!targetCheck.ok) {
+      res.status(400).json({ error: targetCheck.error });
+      return;
+    }
+    if (!reasonCheck.ok || !reasonCheck.reason) {
+      res.status(400).json({ error: reasonCheck.error });
+      return;
+    }
+
+    recordSecurityAudit({
+      eventType: 'account_unlock_attempt',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: `/api/admin/accounts/${targetUid}/unlock`,
+      targetUid,
+      reason: reasonCheck.reason,
+      status: 'blocked_missing_iam',
+      detail: 'Đã kiểm tra điều kiện mở khóa tài khoản (chờ Admin SDK IAM roles/firebaseauth.admin).',
+    });
+
+    res.status(501).json({
+      error:
+        'Đã xác thực yêu cầu mở khóa tài khoản, nhưng cần xác nhận quyền sở hữu dự án Firebase và cấp IAM roles/firebaseauth.admin để thực thi updateUser({ disabled: false }).',
+      code: 'ADMIN_SDK_IAM_CONFIRMATION_REQUIRED',
+    });
+  });
+
+  app.post('/api/admin/sessions/:uid/revoke', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const targetUid = String(req.params.uid || '').trim();
+    const targetCheck = canActorManageTargetAccount({
+      actor: caller,
+      targetUid,
+      targetIsFounder: req.body?.targetIsFounder === true,
+    });
+    const reasonCheck = validateActionReason(req.body?.reason);
+    if (!targetCheck.ok) {
+      res.status(400).json({ error: targetCheck.error });
+      return;
+    }
+    if (!reasonCheck.ok || !reasonCheck.reason) {
+      res.status(400).json({ error: reasonCheck.error });
+      return;
+    }
+
+    recordSecurityAudit({
+      eventType: 'session_revoke_attempt',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetPath: `/api/admin/sessions/${targetUid}/revoke`,
+      targetUid,
+      reason: reasonCheck.reason,
+      status: 'blocked_missing_iam',
+      detail: 'Đã kiểm tra điều kiện thu hồi phiên (chờ Admin SDK IAM để gọi revokeRefreshTokens(uid) và verifyIdToken(token, true)).',
+    });
+
+    res.status(501).json({
+      error:
+        'Chức năng thu hồi phiên đăng nhập (revokeRefreshTokens) và kiểm tra token thu hồi cần xác nhận quyền sở hữu dự án Firebase và IAM roles/firebaseauth.admin.',
+      code: 'ADMIN_SDK_IAM_CONFIRMATION_REQUIRED',
+    });
+  });
+
+  app.get('/api/admin/activity-logs', async (req, res) => {
+    const caller = await requireSuperAdmin(req, res);
+    if (!caller) return;
+    const logs = listActivityLogs({
+      email: typeof req.query.email === 'string' ? req.query.email : '',
+      uid: typeof req.query.uid === 'string' ? req.query.uid : '',
+      eventType: typeof req.query.eventType === 'string' ? req.query.eventType : '',
+      status: typeof req.query.status === 'string' ? req.query.status : '',
+      date: typeof req.query.date === 'string' ? req.query.date : '',
+      limit: Number(req.query.limit ?? 100),
+    });
+    res.json({ ok: true, logs });
+  });
+
+  // Safe authenticated user activity telemetry endpoint (strips all private payload)
+  app.post('/api/activity/log', async (req, res) => {
+    const caller = await requireVerifiedCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Yêu cầu xác thực.' });
+      return;
+    }
+    const rawType = typeof req.body?.eventType === 'string' ? req.body.eventType : '';
+    if (!ALLOWED_ACTIVITY_TYPES.has(rawType as ActivityEventType)) {
+      res.status(400).json({ error: 'Loại sự kiện hoạt động không hợp lệ.' });
+      return;
+    }
+    const entry = recordActivityLog({
+      uid: caller.uid,
+      email: caller.email,
+      eventType: rawType as ActivityEventType,
+      moduleName: typeof req.body?.moduleName === 'string' ? req.body.moduleName : 'workspace',
+      status: req.body?.status === 'failed' ? 'failed' : 'success',
+      meta: typeof req.body?.meta === 'string' ? req.body.meta : '',
+    });
+    res.json({ ok: true, id: entry.id });
   });
 
   // Protected OpenAI Responses API endpoint for LUMI AI

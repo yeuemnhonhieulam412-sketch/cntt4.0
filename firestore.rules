@@ -35,23 +35,21 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.token.email == 'yeuemnhonhieulam4.12@gmail.com';
     }
 
-    function callerUserDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-    }
-
+    // Super Admin & Admin privileges strictly require Firebase Auth Custom Claims
+    // (request.auth.token.role) or the verified founder Google token email during transition.
+    // Mutable Firestore user document role fields are NEVER trusted for privilege elevation.
     function isSuperAdmin() {
-      return isFounderEmail() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        callerUserDoc().role == 'super_admin'
+      return isVerifiedUser() && (
+        request.auth.token.role == 'super_admin' ||
+        request.auth.token.founder == true ||
+        isFounderEmail()
       );
     }
 
     function isAdmin() {
       return isSuperAdmin() || (
         isVerifiedUser() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        callerUserDoc().role == 'admin'
+        request.auth.token.role == 'admin'
       );
     }
 
