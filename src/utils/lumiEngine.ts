@@ -1,8 +1,8 @@
-import {
+import type {
   LifeMasterState,
   LumiChatMessage,
   LumiProposedAction,
-} from '../types/lifemaster';
+} from '../types/lifemaster.ts';
 import {
   addDays,
   analyzeTimeAllocation,
@@ -17,7 +17,7 @@ import {
   getVNNow,
   minutesToDurationLabel,
   suggestFreeSlots,
-} from './calculations';
+} from './calculations.ts';
 
 // ============================================================================
 // 1. CONTEXT MANAGER (Privacy & Permission-Controlled Context Serialization)

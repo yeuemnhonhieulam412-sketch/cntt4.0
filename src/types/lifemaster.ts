@@ -17,7 +17,7 @@ export type NavTab =
   | 'admin'
   | 'settings';
 
-export type UserRole = 'super_admin' | 'admin' | 'user';
+export type UserRole = 'super_admin' | 'admin' | 'moderator' | 'user';
 
 export interface UserAccountRecord {
   uid: string;
@@ -618,6 +618,10 @@ export interface LumiChatMessage {
   sourceMode?: 'openai_responses' | 'gemini_api' | 'local_analytics';
   modelUsed?: string;
   responseId?: string;
+  latencyMs?: number;
+  totalTokens?: number;
+  error?: boolean;
+  fallbackFrom?: string;
   proposedActions?: LumiProposedAction[];
   toolLogs?: LumiToolLogEntry[];
   attachments?: Array<{ id: string; fileName: string; mimeType: string; summary?: string }>;

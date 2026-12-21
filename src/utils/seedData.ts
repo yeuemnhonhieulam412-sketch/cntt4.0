@@ -1,5 +1,5 @@
-import { LifeMasterState } from '../types/lifemaster';
-import { addDays, getVNNow } from './calculations';
+import type { LifeMasterState } from '../types/lifemaster.ts';
+import { addDays, getVNNow } from './calculations.ts';
 
 export function createInitialSeedState(nowDate: Date = new Date()): LifeMasterState {
   const vn = getVNNow(nowDate);
@@ -783,7 +783,7 @@ export function createInitialSeedState(nowDate: Date = new Date()): LifeMasterSt
             {
               id: 'msg-welcome',
               role: 'assistant',
-              text: 'Xin chào Minh Anh! Tôi là LUMI AI — trợ lý cá nhân của bạn trong LIFE MASTER 5.0. Tôi chỉ đọc các phân hệ bạn cấp quyền và mọi thao tác lưu/sửa dữ liệu đều chờ bạn xác nhận trước.',
+              text: 'Xin chào Minh Anh! Tôi là LUMI AI — trợ lý cá nhân của bạn trong LIFEMASTER ULTRA 4.0. Tôi chỉ đọc các phân hệ bạn cấp quyền và mọi thao tác lưu/sửa dữ liệu đều chờ bạn xác nhận trước.',
               timestamp: `${today}T08:00`,
               sourceMode: 'local_analytics',
             },
@@ -873,7 +873,7 @@ export function createEmptyWorkspaceState(params?: {
               id: 'msg-welcome-7',
               role: 'assistant',
               mode: 'chat',
-              text: 'Xin chào! Tôi là LUMI AI — trợ lý trí tuệ nhân tạo trung tâm trong LIFE MASTER 8.0. Bạn có thể trò chuyện, phân tích tài liệu, lập kế hoạch dự án, theo dõi tài chính hoặc tạo báo cáo ngay tại đây.',
+              text: 'Xin chào! Tôi là LUMI AI — trợ lý trí tuệ nhân tạo trung tâm trong LIFEMASTER ULTRA 4.0. Bạn có thể trò chuyện, phân tích tài liệu, lập kế hoạch dự án, theo dõi tài chính hoặc tạo báo cáo ngay tại đây.',
               timestamp: `${today}T08:00`,
               sourceMode: 'local_analytics',
             },

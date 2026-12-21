@@ -1,0 +1,16 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "status": {
+      "$uid": {
+        "connections": {
+          "$sessionId": {
+            ".read": "auth != null && auth.uid == $uid",
+            ".write": "auth != null && auth.uid == $uid && newData.hasChildren(['sessionId', 'state', 'lastSeen']) && newData.child('sessionId').val() == $sessionId && (newData.child('state').val() == 'online' || newData.child('state').val() == 'inactive' || newData.child('state').val() == 'offline')"
+          }
+        }
+      }
+    }
+  }
+}

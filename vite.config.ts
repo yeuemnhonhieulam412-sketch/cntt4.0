@@ -15,11 +15,11 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'LIFE MASTER 7.0 — LUMI AI Intelligence Workspace',
-          short_name: 'LifeMaster',
+          name: 'LIFEMASTER ULTRA 4.0 — Manage Your Life. Master Your Future.',
+          short_name: 'LIFEMASTER',
           description:
-            'Nền tảng làm việc thông minh, quản lý cuộc sống, dự án, tài liệu và tạo báo cáo chuyên nghiệp tích hợp LUMI AI.',
-          theme_color: '#0F766E',
+            'Nền tảng làm việc thông minh và quản lý cuộc sống chuyên nghiệp tích hợp LUMI AI, Report Studio Pro và Automation Center Pro. Founder: Nguyễn Phạm Đức Huy.',
+          theme_color: '#0B1F2E',
           background_color: '#F8FAFC',
           display: 'standalone',
           start_url: '/',

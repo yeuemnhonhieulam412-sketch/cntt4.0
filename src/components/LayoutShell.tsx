@@ -19,7 +19,7 @@ import {
   Moon,
   Search,
   Settings,
-  Shield,
+  ShieldCheck,
   Sparkles,
   StickyNote,
   Sun,
@@ -66,7 +66,8 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
   searchInputRef,
   children,
 }) => {
-  const { isAdmin, account, signOut } = useAuth();
+  const { isFounder, isSuperAdmin, account, signOut } = useAuth();
+  const canAccessFounderCenter = isFounder && isSuperAdmin;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [alertsOpen, setAlertsOpen] = useState(false);
@@ -94,24 +95,26 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
         ],
       },
       {
-        label: 'Tri thức & Báo cáo',
+        label: 'Tri thức & Tài liệu',
         items: [
           { id: 'knowledge', label: 'Knowledge Center', icon: Library },
           { id: 'documents', label: 'Document Center', icon: FolderOpen },
-          { id: 'reports', label: 'Report Studio Pro', icon: FileBarChart2 },
         ],
       },
       {
         label: 'Tự động & Hệ thống',
         items: [
           { id: 'automation', label: 'Automation Center', icon: Zap },
-          ...(isAdmin ? [{ id: 'admin' as NavTab, label: 'Quản trị', icon: Shield }] : []),
+          { id: 'reports', label: 'Báo cáo', icon: FileBarChart2 },
+          ...(canAccessFounderCenter
+            ? [{ id: 'admin' as NavTab, label: 'QUẢN TRỊ', icon: ShieldCheck }]
+            : []),
           { id: 'settings', label: 'Cài đặt', icon: Settings },
         ],
       },
     ];
     return groups;
-  }, [isAdmin]);
+  }, [canAccessFounderCenter]);
 
   const searchResults = useMemo(
     () => (searchQuery.trim().length >= 2 ? searchAllModules(state, searchQuery) : []),
@@ -123,15 +126,17 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
   const SidebarContent = (
     <div className="flex h-full flex-col">
       <div className="flex h-14 items-center gap-2.5 border-b border-slate-200 px-4 dark:border-slate-800">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-700 text-xs font-bold text-white">
-          LM
-        </div>
+        <img
+          src="/icon.svg"
+          alt="LIFEMASTER ULTRA 4.0"
+          className="h-8 w-8 shrink-0 rounded-lg"
+        />
         <div className="min-w-0">
-          <p className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-white">
-            LIFE MASTER 8.0
+          <p className="truncate text-xs font-bold tracking-normal text-slate-900 dark:text-white">
+            LIFEMASTER ULTRA 4.0
           </p>
           <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
-            Intelligent Ecosystem
+            Manage Your Life. Master Your Future.
           </p>
         </div>
       </div>
@@ -146,21 +151,38 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
+                const isFounderNav = item.id === 'admin';
                 return (
                   <button
                     key={item.id}
+                    type="button"
+                    data-testid={`nav-item-${item.id}`}
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => {
                       onSelectTab(item.id);
                       setMobileOpen(false);
                     }}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
                       active
-                        ? 'bg-teal-700 text-white'
-                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                        ? 'bg-teal-700 text-white shadow-xs'
+                        : isFounderNav
+                          ? 'text-teal-800 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-950/50'
+                          : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     <span className="truncate">{item.label}</span>
+                    {isFounderNav && (
+                      <span
+                        className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-teal-700/10 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300'
+                        }`}
+                      >
+                        Founder
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -194,7 +216,13 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
               {account?.displayName || state.profile.name}
             </p>
             <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
-              {account?.role === 'super_admin' ? 'Founder / Super Admin' : account?.role === 'admin' ? 'Admin' : 'Thành viên'}
+              {account?.role === 'super_admin'
+                ? 'Founder / Ultimate Super Admin'
+                : account?.role === 'admin'
+                  ? 'Admin'
+                  : account?.role === 'moderator'
+                    ? 'Moderator'
+                    : 'Thành viên'}
             </p>
           </div>
           <button
@@ -348,6 +376,25 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-6">
           {children}
         </main>
+
+        <footer className="border-t border-slate-200 px-4 py-3 text-[11px] text-slate-500 lg:px-6 dark:border-slate-800 dark:text-slate-400">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
+            <span>
+              LIFEMASTER ULTRA 4.0 · Founder: Nguyễn Phạm Đức Huy · Manage Your Life. Master Your Future.
+            </span>
+            <div className="flex items-center gap-4">
+              <button onClick={() => onOpenLegalTab('help')} className="hover:text-teal-700 dark:hover:text-teal-400">
+                Hỗ trợ
+              </button>
+              <button onClick={() => onOpenLegalTab('privacy')} className="hover:text-teal-700 dark:hover:text-teal-400">
+                Quyền riêng tư
+              </button>
+              <button onClick={() => onOpenLegalTab('terms')} className="hover:text-teal-700 dark:hover:text-teal-400">
+                Điều khoản
+              </button>
+            </div>
+          </div>
+        </footer>
       </div>
     </div>
   );

@@ -54,7 +54,7 @@ export async function exportReportToPdf(report: StudioReport): Promise<Buffer> {
       bufferPages: true,
       info: {
         Title: report.title,
-        Author: report.authorName || 'LIFE MASTER 7.0',
+        Author: report.authorName || 'LIFEMASTER ULTRA 4.0',
         Subject: report.summary || report.reportType,
       },
     });
@@ -87,7 +87,7 @@ export async function exportReportToPdf(report: StudioReport): Promise<Buffer> {
       doc.rect(0, 0, doc.page.width, 16).fill('#0F766E');
       doc.moveDown(7);
       doc.font(fBold).fontSize(11).fillColor('#0F766E').text(
-        (report.headerText || 'LIFE MASTER 8.0 — INTELLIGENT ECOSYSTEM').toUpperCase(),
+        (report.headerText || 'LIFEMASTER ULTRA 4.0 — INTELLIGENT ECOSYSTEM').toUpperCase(),
         { align: 'center' },
       );
       doc.moveDown(1.5);
@@ -113,7 +113,7 @@ export async function exportReportToPdf(report: StudioReport): Promise<Buffer> {
     doc.moveDown(0.8);
 
     doc.font(fBold).fontSize(9).fillColor('#0F766E')
-      .text((report.headerText || 'LIFE MASTER 8.0 — LUMI AI REPORT STUDIO').toUpperCase(), {
+      .text((report.headerText || 'LIFEMASTER ULTRA 4.0 — LUMI AI REPORT STUDIO').toUpperCase(), {
         align: 'left',
       });
     doc.moveDown(0.4);
@@ -300,7 +300,7 @@ export async function exportReportToPdf(report: StudioReport): Promise<Buffer> {
       doc.page.margins.bottom = 0;
       const footerY = doc.page.height - 32;
       doc.font(fRegular).fontSize(8).fillColor('#64748B').text(
-        report.footerText || 'LIFE MASTER 7.0 — Tài liệu được xuất bảo mật',
+        report.footerText || 'LIFEMASTER ULTRA 4.0 — Tài liệu được xuất bảo mật',
         doc.page.margins.left,
         footerY,
         { width: usableWidth * 0.7, align: 'left', lineBreak: false },
@@ -468,7 +468,7 @@ export async function exportReportToDocx(report: StudioReport): Promise<Buffer> 
           default: new Header({
             children: [
               new Paragraph({
-                children: [new TextRun({ text: report.headerText || 'LIFE MASTER 7.0 — Report Studio', size: 18, color: '64748B' })],
+                children: [new TextRun({ text: report.headerText || 'LIFEMASTER ULTRA 4.0 — Report Studio', size: 18, color: '64748B' })],
               }),
             ],
           }),
@@ -478,7 +478,7 @@ export async function exportReportToDocx(report: StudioReport): Promise<Buffer> 
             children: [
               new Paragraph({
                 children: [
-                  new TextRun({ text: `${report.footerText || 'LIFE MASTER 7.0'}   •   Trang `, size: 18, color: '64748B' }),
+                  new TextRun({ text: `${report.footerText || 'LIFEMASTER ULTRA 4.0'}   •   Trang `, size: 18, color: '64748B' }),
                   new TextRun({ children: [PageNumber.CURRENT], size: 18, color: '64748B' }),
                 ],
               }),
@@ -498,7 +498,7 @@ export function exportReportToXlsx(report: StudioReport): Buffer {
 
   const summaryRows: Array<Array<string | number>> = [
     ['Báo cáo', report.title],
-    ['Tác giả', report.authorName || 'LIFE MASTER 7.0'],
+    ['Tác giả', report.authorName || 'LIFEMASTER ULTRA 4.0'],
     ['Loại báo cáo', report.reportType],
     ['Ngày xuất', new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })],
     ['Tóm tắt', report.summary || ''],
@@ -541,7 +541,7 @@ export function exportReportToXlsx(report: StudioReport): Buffer {
 export function exportReportToCsv(report: StudioReport): Buffer {
   const rows: string[][] = [
     ['Tiêu đề', 'Tác giả', 'Phân loại', 'Tóm tắt'],
-    [report.title, report.authorName || 'LIFE MASTER 7.0', report.reportType, report.summary || ''],
+    [report.title, report.authorName || 'LIFEMASTER ULTRA 4.0', report.reportType, report.summary || ''],
     [],
     ['Mục', 'Nội dung / Chỉ số', 'Chi tiết'],
   ];

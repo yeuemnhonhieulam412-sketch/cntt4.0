@@ -36,7 +36,7 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Hỗ trợ & Pháp lý — LIFE MASTER 8.0
+              Hỗ trợ & Pháp lý — LIFEMASTER ULTRA 4.0
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Founder: Nguyễn Phạm Đức Huy • Múi giờ Asia/Ho_Chi_Minh
@@ -133,7 +133,7 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
                 1. Phạm vi sử dụng dịch vụ
               </h3>
               <p>
-                LIFE MASTER 8.0 là nền tảng quản lý công việc, tài liệu, báo cáo và cuộc sống cá nhân do Nguyễn Phạm Đức Huy sáng lập.
+                LIFEMASTER ULTRA 4.0 là nền tảng quản lý công việc, tài liệu, báo cáo và cuộc sống cá nhân do Nguyễn Phạm Đức Huy sáng lập.
                 Người dùng cam kết đăng nhập bằng tài khoản hợp pháp và chịu trách nhiệm đối với nội dung tài liệu tải lên không gian làm việc của mình.
               </p>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">

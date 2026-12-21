@@ -22,6 +22,8 @@ import { auth, db, googleProvider } from '../firebase';
 import type { UserAccountRecord, UserRole } from '../types/lifemaster';
 import { getVNNow } from '../utils/calculations';
 import { logFirestoreError, OperationType } from '../utils/firestoreErrors';
+import { getClientSessionId, resetClientSessionId } from '../utils/sessionTracker';
+import { startRtdbPresenceTracking } from '../utils/presenceService';
 
 export type ClaimSource = 'custom_claim' | 'founder_env_match' | 'none';
 
@@ -91,7 +93,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const tokenResult = await fbUser.getIdTokenResult(forceRefresh);
         const rawClaimRole = tokenResult.claims.role;
         const localClaimRole: UserRole | null =
-          rawClaimRole === 'super_admin' || rawClaimRole === 'admin' || rawClaimRole === 'user'
+          rawClaimRole === 'super_admin' ||
+          rawClaimRole === 'admin' ||
+          rawClaimRole === 'moderator' ||
+          rawClaimRole === 'user'
             ? rawClaimRole
             : null;
 
@@ -114,7 +119,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const data = (await resp.json()) as Partial<VerifiedAccessState>;
         const next: VerifiedAccessState = {
           claimRole:
-            data.claimRole === 'super_admin' || data.claimRole === 'admin' || data.claimRole === 'user'
+            data.claimRole === 'super_admin' ||
+            data.claimRole === 'admin' ||
+            data.claimRole === 'moderator' ||
+            data.claimRole === 'user'
               ? data.claimRole
               : null,
           claimSource:
@@ -152,7 +160,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           email: String(data.email ?? fbUser.email ?? ''),
           displayName: String(data.displayName ?? fbUser.displayName ?? 'Người dùng'),
           avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : fbUser.photoURL ?? '',
-          role: (data.role === 'super_admin' || data.role === 'admin' ? data.role : 'user'),
+          role:
+            data.role === 'super_admin' || data.role === 'admin' || data.role === 'moderator'
+              ? data.role
+              : 'user',
           dailyAiLimit: Number(data.dailyAiLimit ?? 60),
           dailyAiUsed: data.dailyAiDate === today ? Number(data.dailyAiUsed ?? 0) : 0,
           dailyAiDate: String(data.dailyAiDate ?? today),
@@ -209,7 +220,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
+    let stopPresence: (() => void) | null = null;
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (stopPresence) {
+        stopPresence();
+        stopPresence = null;
+      }
       setUser(fbUser);
       setAuthError(null);
       if (fbUser) {
@@ -218,13 +234,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           verifyServerAccess(fbUser),
         ]);
         setAccount(acc);
+        if (fbUser.emailVerified) {
+          const ua = navigator.userAgent.toLowerCase();
+          const dev = /ipad|tablet/.test(ua) ? 'Tablet' : /mobi|android|iphone/.test(ua) ? 'Mobile' : 'Desktop';
+          const bro = /edg\//.test(ua)
+            ? 'Edge'
+            : /firefox\//.test(ua)
+              ? 'Firefox'
+              : /chrome\//.test(ua)
+                ? 'Chrome'
+                : /safari\//.test(ua)
+                  ? 'Safari'
+                  : 'Other';
+          stopPresence = startRtdbPresenceTracking({
+            uid: fbUser.uid,
+            sessionId: getClientSessionId(),
+            deviceCategory: dev,
+            browserCategory: bro,
+          });
+        }
       } else {
         setAccount(null);
         setAccess(DEFAULT_ACCESS);
       }
       setAuthReady(true);
     });
-    return () => unsub();
+    return () => {
+      if (stopPresence) stopPresence();
+      unsub();
+    };
   }, [provisionOrLoadAccount, verifyServerAccess]);
 
   const signInWithGoogle = useCallback(async () => {
@@ -238,13 +276,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           verifyServerAccess(cred.user, true),
         ]);
         setAccount(acc);
+        const sessionId = resetClientSessionId();
+        const isFirstLogin =
+          cred.user.metadata.creationTime &&
+          cred.user.metadata.lastSignInTime &&
+          cred.user.metadata.creationTime === cred.user.metadata.lastSignInTime;
         cred.user
           .getIdToken()
           .then((tok) =>
             fetch('/api/activity/log', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-              body: JSON.stringify({ eventType: 'login', moduleName: 'auth', status: 'success' }),
+              body: JSON.stringify({
+                eventType: isFirstLogin ? 'register' : 'login',
+                moduleName: 'auth',
+                sessionId,
+                provider: cred.user.providerData[0]?.providerId || 'google.com',
+                status: 'success',
+              }),
             }),
           )
           .catch(() => {});
@@ -272,11 +321,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           await fetch('/api/activity/log', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-            body: JSON.stringify({ eventType: 'logout', moduleName: 'auth', status: 'success' }),
+            body: JSON.stringify({
+              eventType: 'logout',
+              moduleName: 'auth',
+              sessionId: getClientSessionId(),
+              provider: auth.currentUser.providerData[0]?.providerId || 'google.com',
+              status: 'success',
+            }),
           }).catch(() => {});
         }
       }
       await firebaseSignOut(auth);
+      resetClientSessionId();
       setAccount(null);
       setUser(null);
       setAccess(DEFAULT_ACCESS);

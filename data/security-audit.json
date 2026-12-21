@@ -1,0 +1,402 @@
+[
+  {
+    "id": "sec-1797814621462-5qrj7",
+    "eventType": "admin_users_list_attempt",
+    "actorUid": "NEP3x4VGO5fL6ZIqZNC5JhRspsG3",
+    "actorEmailMasked": "ye***@gmail.com",
+    "targetPath": "/api/admin/users",
+    "status": "blocked_missing_iam",
+    "detail": "Yêu cầu liệt kê Firebase Auth users bị tạm khóa cho tới khi xác nhận quyền sở hữu dự án và IAM.",
+    "timestamp": "2026-12-21T00:57:01.462Z"
+  },
+  {
+    "id": "sec-1797814529752-o0oq1",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/online-users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-21T00:55:29.752Z"
+  },
+  {
+    "id": "sec-1797814529734-d3sin",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/login-history",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-21T00:55:29.734Z"
+  },
+  {
+    "id": "sec-1797814529714-ifdjf",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/ai-usage",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-21T00:55:29.714Z"
+  },
+  {
+    "id": "sec-1797814529694-tho1t",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-21T00:55:29.694Z"
+  },
+  {
+    "id": "sec-1797814529679-ic38r",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/overview",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-21T00:55:29.679Z"
+  },
+  {
+    "id": "sec-1797814518996-rbdey",
+    "eventType": "admin_users_list_attempt",
+    "actorUid": "NEP3x4VGO5fL6ZIqZNC5JhRspsG3",
+    "actorEmailMasked": "ye***@gmail.com",
+    "targetPath": "/api/admin/users",
+    "status": "blocked_missing_iam",
+    "detail": "Yêu cầu liệt kê Firebase Auth users bị tạm khóa cho tới khi xác nhận quyền sở hữu dự án và IAM.",
+    "timestamp": "2026-12-21T00:55:18.996Z"
+  },
+  {
+    "id": "sec-1797745923967-2nxh5",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/ai-usage",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T05:52:03.967Z"
+  },
+  {
+    "id": "sec-1797745910481-mksg6",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/ai-usage",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T05:51:50.481Z"
+  },
+  {
+    "id": "sec-1797730482083-yw4pj",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:34:42.083Z"
+  },
+  {
+    "id": "sec-1797729512929-ax4re",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/online-users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.929Z"
+  },
+  {
+    "id": "sec-1797729512911-vo65z",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/online-users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.911Z"
+  },
+  {
+    "id": "sec-1797729512893-3my70",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/login-history",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.893Z"
+  },
+  {
+    "id": "sec-1797729512877-8jbjg",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/login-history",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.877Z"
+  },
+  {
+    "id": "sec-1797729512858-6quw6",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users/test-uid-123/activity",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.858Z"
+  },
+  {
+    "id": "sec-1797729512838-be17d",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users/test-uid-123/activity",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.838Z"
+  },
+  {
+    "id": "sec-1797729512819-kjl0p",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users/test-uid-123",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.819Z"
+  },
+  {
+    "id": "sec-1797729512801-vhezt",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users/test-uid-123",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.801Z"
+  },
+  {
+    "id": "sec-1797729512783-ezq7z",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.783Z"
+  },
+  {
+    "id": "sec-1797729512760-tkjva",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T01:18:32.760Z"
+  },
+  {
+    "id": "sec-1797728398989-zyg15",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/analytics",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:59:58.989Z"
+  },
+  {
+    "id": "sec-1797728398974-fha8a",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/analytics",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:59:58.974Z"
+  },
+  {
+    "id": "sec-1797728398958-jqack",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:59:58.958Z"
+  },
+  {
+    "id": "sec-1797728398941-dmomw",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:59:58.941Z"
+  },
+  {
+    "id": "sec-1797728398926-gaxzf",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/overview",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:59:58.926Z"
+  },
+  {
+    "id": "sec-1797728398909-9952e",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/overview",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:59:58.909Z"
+  },
+  {
+    "id": "sec-1797728016837-0gabd",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/audit-logs",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.837Z"
+  },
+  {
+    "id": "sec-1797728016822-i7f5q",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/audit-logs",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.822Z"
+  },
+  {
+    "id": "sec-1797728016807-bvkqx",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/logins",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.807Z"
+  },
+  {
+    "id": "sec-1797728016791-c0yms",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/logins",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.791Z"
+  },
+  {
+    "id": "sec-1797728016775-mu83h",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/sessions",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.775Z"
+  },
+  {
+    "id": "sec-1797728016759-dfq37",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/sessions",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.759Z"
+  },
+  {
+    "id": "sec-1797728016743-x2gqz",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/analytics",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.743Z"
+  },
+  {
+    "id": "sec-1797728016726-3ps9g",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/analytics",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.726Z"
+  },
+  {
+    "id": "sec-1797728016710-p7020",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/account-summaries",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.710Z"
+  },
+  {
+    "id": "sec-1797728016693-ua4a5",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/activity-center/account-summaries",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.693Z"
+  },
+  {
+    "id": "sec-1797728016676-g7w3y",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.676Z"
+  },
+  {
+    "id": "sec-1797728016660-srvqr",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/users",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.660Z"
+  },
+  {
+    "id": "sec-1797728016643-v6i6b",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/overview",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.643Z"
+  },
+  {
+    "id": "sec-1797728016625-zv0im",
+    "eventType": "admin_access_denied",
+    "actorUid": "unauthenticated",
+    "actorEmailMasked": "anonymous",
+    "targetPath": "/api/admin/overview",
+    "status": "denied",
+    "detail": "Yêu cầu quản trị không có phiên xác thực hợp lệ hoặc email chưa xác minh (HTTP 401).",
+    "timestamp": "2026-12-20T00:53:36.625Z"
+  }
+]

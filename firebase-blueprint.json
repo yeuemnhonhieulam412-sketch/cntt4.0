@@ -2,14 +2,14 @@
   "entities": {
     "UserAccount": {
       "title": "UserAccount",
-      "description": "Tài khoản người dùng LIFE MASTER 7.0 với vai trò RBAC (super_admin, admin, user) và giới hạn sử dụng AI.",
+      "description": "Tài khoản người dùng LIFEMASTER ULTRA 4.0 với vai trò RBAC 4 cấp (super_admin, admin, moderator, user) và giới hạn sử dụng AI.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 200 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "avatarUrl": { "type": "string", "maxLength": 500 },
-        "role": { "type": "string", "enum": ["super_admin", "admin", "user"] },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "moderator", "user"] },
         "dailyAiLimit": { "type": "number" },
         "dailyAiUsed": { "type": "number" },
         "dailyAiDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
@@ -137,6 +137,81 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "actionType", "description", "status", "createdAt"]
+    },
+    "LoginHistoryRecord": {
+      "title": "LoginHistoryRecord",
+      "description": "Lịch sử đăng nhập/đăng xuất chỉ ghi bởi backend đã xác thực.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "maxLength": 80 },
+        "eventType": { "type": "string", "enum": ["register", "login", "logout", "session_start", "session_end"] },
+        "provider": { "type": "string", "maxLength": 40 },
+        "deviceCategory": { "type": "string", "enum": ["Desktop", "Mobile", "Tablet", "Unknown"] },
+        "browserCategory": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["success", "failed"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "sessionId", "eventType", "provider", "status", "timestamp"]
+    },
+    "UserSessionRecord": {
+      "title": "UserSessionRecord",
+      "description": "Phiên đăng nhập theo thiết bị (chỉ ghi bởi backend).",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 80 },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "provider": { "type": "string", "maxLength": 40 },
+        "deviceCategory": { "type": "string", "enum": ["Desktop", "Mobile", "Tablet", "Unknown"] },
+        "browserCategory": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "ended", "unknown"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "uid", "provider", "status", "startedAt", "lastSeenAt"]
+    },
+    "UserActivityLogRecord": {
+      "title": "UserActivityLogRecord",
+      "description": "Metadata sự kiện sử dụng phân hệ (không chứa mật khẩu, token hay nội dung riêng tư).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "maxLength": 80 },
+        "eventType": { "type": "string", "maxLength": 60 },
+        "moduleName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["success", "failed"] },
+        "deviceCategory": { "type": "string", "enum": ["Desktop", "Mobile", "Tablet", "Unknown"] },
+        "browserCategory": { "type": "string", "maxLength": 40 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "eventType", "moduleName", "status", "timestamp"]
+    },
+    "UserAnalyticsDailyRecord": {
+      "title": "UserAnalyticsDailyRecord",
+      "description": "Thống kê tổng hợp hằng ngày chỉ đọc bởi Super Admin.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "dau": { "type": "number" },
+        "sessions": { "type": "number" },
+        "events": { "type": "number" }
+      },
+      "required": ["dateKey", "dau", "sessions", "events"]
+    },
+    "SystemAuditLogRecord": {
+      "title": "SystemAuditLogRecord",
+      "description": "Nhật ký kiểm toán quản trị cấp hệ thống (chỉ đọc bởi Super Admin).",
+      "type": "object",
+      "properties": {
+        "eventType": { "type": "string", "maxLength": 80 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "targetPath": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["allowed", "denied", "blocked_missing_iam", "invalid_request"] },
+        "detail": { "type": "string", "maxLength": 300 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventType", "actorUid", "targetPath", "status", "detail", "timestamp"]
     }
   },
   "firestore": {
@@ -171,6 +246,26 @@
     "/users/{userId}/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLogRecord" },
       "description": "Nhật ký công cụ & hành động LUMI AI."
+    },
+    "/login_history/{eventId}": {
+      "schema": { "$ref": "#/entities/LoginHistoryRecord" },
+      "description": "Lịch sử đăng nhập/đăng xuất bảo mật (chỉ ghi bởi máy chủ)."
+    },
+    "/user_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/UserSessionRecord" },
+      "description": "Phiên đăng nhập đa thiết bị (chỉ ghi bởi máy chủ)."
+    },
+    "/user_activity_logs/{eventId}": {
+      "schema": { "$ref": "#/entities/UserActivityLogRecord" },
+      "description": "Nhật ký hoạt động tổng hợp không chứa nội dung riêng tư."
+    },
+    "/user_analytics_daily/{dateKey}": {
+      "schema": { "$ref": "#/entities/UserAnalyticsDailyRecord" },
+      "description": "Tổng hợp DAU/phiên/sự kiện hằng ngày (Super Admin)."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SystemAuditLogRecord" },
+      "description": "Nhật ký kiểm toán quản trị Founder / Super Admin."
     }
   }
 }

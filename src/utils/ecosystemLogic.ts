@@ -263,7 +263,7 @@ export function getBuiltInReportTemplates(): ReportTemplate[] {
       name: 'Báo cáo học tập',
       reportType: 'hoc_tap',
       description: 'Tổng hợp giờ học, điểm số, tiến độ bài tập và kế hoạch ôn tập.',
-      headerText: 'LIFE MASTER 8.0 — Báo cáo Học tập',
+      headerText: 'LIFEMASTER ULTRA 4.0 — Báo cáo Học tập',
       footerText: 'Tài liệu học tập cá nhân',
       sections: [
         { id: 't1', title: 'Tổng quan tiến độ học tập', sectionType: 'text', content: 'Ghi nhận thời lượng tự học, lịch kiểm tra và mức độ hoàn thành mục tiêu tuần.' },
@@ -276,7 +276,7 @@ export function getBuiltInReportTemplates(): ReportTemplate[] {
       name: 'Báo cáo tài chính cá nhân',
       reportType: 'tai_chinh',
       description: 'Phân tích thu nhập, chi tiêu, ngân sách, tiết kiệm và dự báo cuối tháng.',
-      headerText: 'LIFE MASTER 8.0 — Báo cáo Tài chính Cá nhân',
+      headerText: 'LIFEMASTER ULTRA 4.0 — Báo cáo Tài chính Cá nhân',
       footerText: 'Đơn vị tiền tệ: VNĐ • Bảo mật cá nhân',
       sections: [
         { id: 'f1', title: 'Tình hình thu chi & dòng tiền ròng', sectionType: 'text', content: 'Đối chiếu thực tế thu nhập, chi tiêu và tỷ lệ tiết kiệm.' },
@@ -289,7 +289,7 @@ export function getBuiltInReportTemplates(): ReportTemplate[] {
       name: 'Báo cáo dự án',
       reportType: 'du_an',
       description: 'Theo dõi milestone, công việc liên kết, rủi ro và kế hoạch giai đoạn tiếp theo.',
-      headerText: 'LIFE MASTER 8.0 — Project Report Studio',
+      headerText: 'LIFEMASTER ULTRA 4.0 — Project Report Studio',
       footerText: 'Báo cáo tiến độ dự án',
       sections: [
         { id: 'p1', title: 'Tóm tắt trạng thái dự án', sectionType: 'text', content: 'Phạm vi công việc, mốc hoàn thành và mức độ đạt KPI.' },
@@ -302,7 +302,7 @@ export function getBuiltInReportTemplates(): ReportTemplate[] {
       name: 'Báo cáo tuần',
       reportType: 'tuan',
       description: 'Đánh giá nhanh kết quả làm việc, học tập và sinh hoạt trong 7 ngày.',
-      headerText: 'LIFE MASTER 8.0 — Báo cáo Tuần',
+      headerText: 'LIFEMASTER ULTRA 4.0 — Báo cáo Tuần',
       footerText: 'Weekly Review • Asia/Ho_Chi_Minh',
       sections: [
         { id: 'w1', title: 'Thành tựu nổi bật trong tuần', sectionType: 'bullets', content: '', bullets: ['Hoàn thành:', 'Điểm sáng:'] },
@@ -314,7 +314,7 @@ export function getBuiltInReportTemplates(): ReportTemplate[] {
       name: 'Báo cáo tháng',
       reportType: 'thang',
       description: 'Tổng kết toàn diện 4 trụ cột: Sinh hoạt, Tài chính, Học tập và Công việc.',
-      headerText: 'LIFE MASTER 8.0 — Báo cáo Tháng',
+      headerText: 'LIFEMASTER ULTRA 4.0 — Báo cáo Tháng',
       footerText: 'Monthly Executive Review',
       sections: [
         { id: 'm1', title: 'Tóm tắt điều hành tháng', sectionType: 'text', content: '' },
@@ -326,7 +326,7 @@ export function getBuiltInReportTemplates(): ReportTemplate[] {
       name: 'Báo cáo năm',
       reportType: 'nam',
       description: 'Nhìn lại bức tranh tăng trưởng cá nhân và đặt định hướng năm tiếp theo.',
-      headerText: 'LIFE MASTER 8.0 — Tổng kết Năm',
+      headerText: 'LIFEMASTER ULTRA 4.0 — Tổng kết Năm',
       footerText: 'Annual Personal Review',
       sections: [
         { id: 'y1', title: 'Các cột mốc đáng nhớ trong năm', sectionType: 'bullets', content: '', bullets: ['Cột mốc 1:', 'Cột mốc 2:'] },
@@ -338,7 +338,7 @@ export function getBuiltInReportTemplates(): ReportTemplate[] {
       name: 'Báo cáo tiến độ',
       reportType: 'du_an',
       description: 'Bản cập nhật nhanh cho quản lý hoặc nhóm theo mốc % hoàn thành.',
-      headerText: 'LIFE MASTER 8.0 — Cập nhật Tiến độ',
+      headerText: 'LIFEMASTER ULTRA 4.0 — Cập nhật Tiến độ',
       footerText: 'Status Update Report',
       sections: [
         { id: 'pr1', title: 'Tỷ lệ hoàn thành hiện tại', sectionType: 'text', content: '' },
@@ -350,7 +350,7 @@ export function getBuiltInReportTemplates(): ReportTemplate[] {
       name: 'Báo cáo tổng kết',
       reportType: 'tong_hop',
       description: 'Mẫu trang trọng có trang bìa, mục lục, kết luận và chữ ký.',
-      headerText: 'LIFE MASTER 8.0 — Báo cáo Tổng kết',
+      headerText: 'LIFEMASTER ULTRA 4.0 — Báo cáo Tổng kết',
       footerText: 'Founder: Nguyễn Phạm Đức Huy',
       sections: [
         { id: 'tk1', title: 'Bối cảnh & mục tiêu', sectionType: 'text', content: '' },

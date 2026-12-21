@@ -1,7 +1,7 @@
 export const FOUNDER_FULL_NAME = 'Nguyễn Phạm Đức Huy';
 export const FOUNDER_TRANSFER_PHRASE = 'CHUYEN QUYEN FOUNDER';
 
-export type AppRole = 'super_admin' | 'admin' | 'user';
+export type AppRole = 'super_admin' | 'admin' | 'moderator' | 'user';
 export type ClaimSource = 'custom_claim' | 'founder_env_match' | 'none';
 
 export interface DecodedTokenLike {
@@ -24,6 +24,7 @@ export interface CallerAccessResult {
   isFounder: boolean;
   isSuperAdmin: boolean;
   isAdmin: boolean;
+  isModerator: boolean;
   founderDisplayName?: string;
 }
 
@@ -69,12 +70,16 @@ export function evaluateCallerAccess(
       isFounder: false,
       isSuperAdmin: false,
       isAdmin: false,
+      isModerator: false,
     };
   }
 
   const rawClaimRole = token?.role;
   const claimRole: AppRole | null =
-    rawClaimRole === 'super_admin' || rawClaimRole === 'admin' || rawClaimRole === 'user'
+    rawClaimRole === 'super_admin' ||
+    rawClaimRole === 'admin' ||
+    rawClaimRole === 'moderator' ||
+    rawClaimRole === 'user'
       ? rawClaimRole
       : null;
   const claimFounder = token?.founder === true;
@@ -83,15 +88,17 @@ export function evaluateCallerAccess(
   const isFounder = (claimRole === 'super_admin' && claimFounder) || envFounderMatch;
   const isSuperAdmin = claimRole === 'super_admin' || envFounderMatch;
   const isAdmin = isSuperAdmin || claimRole === 'admin';
+  const isModerator = isAdmin || claimRole === 'moderator';
 
   let role: AppRole = 'user';
   if (isSuperAdmin) role = 'super_admin';
   else if (claimRole === 'admin') role = 'admin';
+  else if (claimRole === 'moderator') role = 'moderator';
 
   let claimSource: ClaimSource = 'none';
   if (claimRole === 'super_admin') claimSource = 'custom_claim';
   else if (envFounderMatch) claimSource = 'founder_env_match';
-  else if (claimRole === 'admin') claimSource = 'custom_claim';
+  else if (claimRole === 'admin' || claimRole === 'moderator') claimSource = 'custom_claim';
 
   return {
     uid,
@@ -104,6 +111,7 @@ export function evaluateCallerAccess(
     isFounder,
     isSuperAdmin,
     isAdmin,
+    isModerator,
     ...(isFounder ? { founderDisplayName: FOUNDER_FULL_NAME } : {}),
   };
 }
@@ -112,7 +120,7 @@ export interface RoleChangeValidationResult {
   ok: boolean;
   error?: string;
   targetUid?: string;
-  targetRole?: 'admin' | 'user';
+  targetRole?: 'admin' | 'moderator' | 'user';
 }
 
 export function validateRoleChangeRequest(params: {
@@ -123,7 +131,7 @@ export function validateRoleChangeRequest(params: {
   if (!params.caller.isSuperAdmin) {
     return {
       ok: false,
-      error: 'Chỉ Super Admin (Founder) đã xác minh mới có quyền cấp hoặc thu hồi quyền Admin.',
+      error: 'Chỉ Super Admin (Founder) đã xác minh mới có quyền cấp hoặc thu hồi quyền Admin/Moderator.',
     };
   }
   const targetUid = typeof params.targetUid === 'string' ? params.targetUid.trim() : '';
@@ -136,10 +144,14 @@ export function validateRoleChangeRequest(params: {
       error: 'Không thể tự thay đổi hoặc tự hạ quyền Super Admin của tài khoản Founder.',
     };
   }
-  if (params.targetRole !== 'admin' && params.targetRole !== 'user') {
+  if (
+    params.targetRole !== 'admin' &&
+    params.targetRole !== 'moderator' &&
+    params.targetRole !== 'user'
+  ) {
     return {
       ok: false,
-      error: 'Vai trò hợp lệ chỉ gồm "admin" hoặc "user". Quyền "super_admin" chỉ dành cho Founder.',
+      error: 'Vai trò hợp lệ gồm "admin", "moderator" hoặc "user". Quyền "super_admin" chỉ dành cho Founder.',
     };
   }
   return { ok: true, targetUid, targetRole: params.targetRole };

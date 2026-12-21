@@ -6,6 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { useLifeMasterStore } from './hooks/useLifeMasterStore';
+import { getClientSessionId } from './utils/sessionTracker';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
@@ -43,7 +44,8 @@ import {
 } from './utils/workspaceLogic';
 
 const WorkspaceShell: React.FC = () => {
-  const { user, authReady, isAdmin } = useAuth();
+  const { user, authReady, isFounder, isSuperAdmin, getIdToken } = useAuth();
+  const canAccessFounderCenter = isFounder && isSuperAdmin;
   const store = useLifeMasterStore();
   const {
     state,
@@ -59,12 +61,102 @@ const WorkspaceShell: React.FC = () => {
     nowInfo,
   } = store;
 
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeTab, setActiveTabState] = useState<NavTab>(() => {
+    if (typeof window !== 'undefined') {
+      const p = window.location.pathname.toLowerCase();
+      if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
+    }
+    return 'dashboard';
+  });
+  const [adminInitialTab, setAdminInitialTab] = useState<'overview' | 'accounts'>(() => {
+    if (typeof window !== 'undefined') {
+      const p = window.location.pathname.toLowerCase();
+      if (p.startsWith('/admin/users')) return 'accounts';
+    }
+    return 'overview';
+  });
+
+  const setActiveTab = (tab: NavTab) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined') {
+      if (tab === 'admin') {
+        setAdminInitialTab('accounts');
+        if (window.location.pathname !== '/admin/users') {
+          window.history.pushState({ tab, adminTab: 'accounts' }, '', '/admin/users');
+        }
+      } else if (window.location.pathname !== '/') {
+        window.history.pushState({ tab }, '', '/');
+      }
+    }
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      const p = window.location.pathname.toLowerCase();
+      if (p.startsWith('/admin/users')) {
+        setAdminInitialTab('accounts');
+        setActiveTabState('admin');
+      } else if (p === '/admin' || p.startsWith('/admin/')) {
+        setAdminInitialTab('overview');
+        setActiveTabState('admin');
+      } else {
+        setActiveTabState('dashboard');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [commandOpen, setCommandOpen] = useState(false);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [pendingLumiDoc, setPendingLumiDoc] = useState<WorkspaceDocument | null>(null);
   const [pendingReportId, setPendingReportId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const logActivityEvent = (eventType: string, moduleName: string) => {
+    if (!authReady || !user || !user.emailVerified) return;
+    void getIdToken().then((tok) => {
+      if (!tok) return;
+      void fetch('/api/activity/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({
+          eventType,
+          moduleName,
+          sessionId: getClientSessionId(),
+          status: 'success',
+        }),
+      }).catch(() => {});
+    });
+  };
+
+  const appOpenLoggedRef = useRef(false);
+
+  // Record app_open once per verified session mount (no private content)
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || appOpenLoggedRef.current) return;
+    appOpenLoggedRef.current = true;
+    logActivityEvent('app_open', 'app');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, user]);
+
+  // Record minimal module-open telemetry (no private content)
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) return;
+    const mapTabEvent: Record<string, string> = {
+      dashboard: 'open_dashboard',
+      routine: 'open_routine',
+      finance: 'open_finance',
+      study: 'open_study',
+      todos: 'open_todos',
+      notes: 'open_notes',
+      plans: 'open_plans',
+      calendar: 'open_calendar',
+      lumi: 'use_lumi_ai',
+    };
+    const eventType = mapTabEvent[activeTab] || 'open_module';
+    logActivityEvent(eventType, activeTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, authReady, getIdToken, user]);
 
   // Global keyboard shortcut Cmd/Ctrl + K for Command Palette
   useEffect(() => {
@@ -81,7 +173,7 @@ const WorkspaceShell: React.FC = () => {
   if (!authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-        Đang khởi tạo không gian làm việc LIFE MASTER 8.0...
+        Đang khởi tạo không gian làm việc LIFEMASTER ULTRA 4.0...
       </div>
     );
   }
@@ -248,7 +340,7 @@ const WorkspaceShell: React.FC = () => {
           />
         );
       case 'admin':
-        return <AdminView pushToast={pushToast} />;
+        return <AdminView pushToast={pushToast} initialTab={adminInitialTab} />;
       case 'settings':
         return (
           <SettingsView
@@ -319,7 +411,7 @@ const WorkspaceShell: React.FC = () => {
             state={state}
             todayStr={nowInfo.dateStr}
             monthStr={nowInfo.monthStr}
-            onSaveTransaction={(tx, isEdit) =>
+            onSaveTransaction={(tx, isEdit) => {
               updateState(
                 (prev) => ({
                   ...prev,
@@ -328,8 +420,9 @@ const WorkspaceShell: React.FC = () => {
                     : [tx, ...prev.transactions],
                 }),
                 isEdit ? 'Đã cập nhật giao dịch.' : 'Đã thêm giao dịch mới.',
-              )
-            }
+              );
+              if (!isEdit) logActivityEvent('create_transaction', 'finance');
+            }}
             onDeleteTransaction={(id) =>
               updateState(
                 (prev) => ({ ...prev, transactions: prev.transactions.filter((t) => t.id !== id) }),
@@ -535,7 +628,7 @@ const WorkspaceShell: React.FC = () => {
             state={state}
             todayStr={nowInfo.dateStr}
             isoMinute={nowInfo.isoMinute}
-            onSaveTodo={(todo, isEdit) =>
+            onSaveTodo={(todo, isEdit) => {
               updateState(
                 (prev) => ({
                   ...prev,
@@ -544,8 +637,9 @@ const WorkspaceShell: React.FC = () => {
                     : [todo, ...prev.todos],
                 }),
                 'Đã lưu công việc.',
-              )
-            }
+              );
+              if (!isEdit) logActivityEvent('create_todo', 'todos');
+            }}
             onToggleTodo={(id) =>
               updateState((prev) => ({
                 ...prev,
@@ -569,7 +663,7 @@ const WorkspaceShell: React.FC = () => {
           <NotesView
             state={state}
             isoMinute={nowInfo.isoMinute}
-            onSaveNote={(note, isEdit) =>
+            onSaveNote={(note, isEdit) => {
               updateState(
                 (prev) => ({
                   ...prev,
@@ -578,8 +672,9 @@ const WorkspaceShell: React.FC = () => {
                     : [note, ...prev.notes],
                 }),
                 'Đã lưu ghi chú.',
-              )
-            }
+              );
+              if (!isEdit) logActivityEvent('create_note', 'notes');
+            }}
             onDeleteNote={(id) =>
               updateState(
                 (prev) => ({ ...prev, notes: prev.notes.filter((n) => n.id !== id) }),
@@ -593,7 +688,7 @@ const WorkspaceShell: React.FC = () => {
           <PlansView
             state={state}
             todayStr={nowInfo.dateStr}
-            onSavePlan={(plan, isEdit) =>
+            onSavePlan={(plan, isEdit) => {
               updateState(
                 (prev) => ({
                   ...prev,
@@ -602,8 +697,9 @@ const WorkspaceShell: React.FC = () => {
                     : [plan, ...prev.plans],
                 }),
                 'Đã lưu kế hoạch.',
-              )
-            }
+              );
+              if (!isEdit) logActivityEvent('create_plan', 'plans');
+            }}
             onDeletePlan={(id) =>
               updateState(
                 (prev) => ({ ...prev, plans: prev.plans.filter((p) => p.id !== id) }),
@@ -645,7 +741,7 @@ const WorkspaceShell: React.FC = () => {
 
       <CommandPalette
         open={commandOpen}
-        isAdmin={isAdmin}
+        isAdmin={canAccessFounderCenter}
         onClose={() => setCommandOpen(false)}
         onSelect={handleCommandSelect}
       />

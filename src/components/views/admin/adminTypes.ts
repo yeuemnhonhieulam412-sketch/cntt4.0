@@ -1,15 +1,12 @@
 export type FounderTabId =
   | 'overview'
-  | 'users'
-  | 'passwords'
-  | 'security'
+  | 'accounts'
+  | 'online'
+  | 'offline'
   | 'logins'
-  | 'sessions'
-  | 'activity'
-  | 'ai_usage'
-  | 'config'
-  | 'backup'
-  | 'audit';
+  | 'activities'
+  | 'profile'
+  | 'permissions';
 
 export interface SecurityAuditEntry {
   id: string;
@@ -71,8 +68,10 @@ export interface AdminOverviewData {
     adminSdkIamStatus: string;
     aiProviders: {
       primary?: string;
+      activeProvider?: 'openai_responses' | 'gemini_api' | 'none';
+      activeModel?: string | null;
       openai?: { configured?: boolean; model?: string };
-      geminiOptional?: { configured?: boolean; role?: string };
+      geminiOptional?: { configured?: boolean; role?: string; model?: string };
       smtpConfigured?: boolean;
       pushConfigured?: boolean;
     };
@@ -94,6 +93,41 @@ export interface PendingAdminAction {
   targetIsFounder: boolean;
   title: string;
   description: string;
+}
+
+export interface AiUsageLogEntry {
+  id: string;
+  uid: string;
+  emailMasked: string;
+  provider: 'openai_responses' | 'gemini_api';
+  model: string;
+  mode: string;
+  endpoint: 'respond' | 'stream' | 'agent';
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  latencyMs: number;
+  status: 'success' | 'error' | 'aborted';
+  errorCode?: string;
+  timestamp: string;
+}
+
+export interface AiUsageResponse {
+  ok: boolean;
+  summary: {
+    totalRequests: number;
+    successCount: number;
+    errorCount: number;
+    abortedCount: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    totalTokens: number;
+    avgLatencyMs: number;
+    byProvider: Record<string, { requests: number; errors: number; totalTokens: number }>;
+    byModel: Record<string, { requests: number; errors: number; totalTokens: number }>;
+    costStatus: 'billing_api_not_connected';
+  };
+  logs: AiUsageLogEntry[];
 }
 
 export function evaluateClientPasswordStrength(pw: string) {

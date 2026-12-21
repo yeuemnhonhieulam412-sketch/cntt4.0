@@ -1,10 +1,16 @@
 import fs from 'fs';
 import path from 'path';
 import type { AutomationRule, AutomationRunLog } from '../src/types/lifemaster.ts';
+import {
+  buildExecutionKey,
+  getNotificationProviderStatus,
+  isInQuietHours,
+} from './automationPro.ts';
 
 interface AutomationStore {
   rulesByUid: Record<string, AutomationRule[]>;
   logsByUid: Record<string, AutomationRunLog[]>;
+  executedKeys?: string[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -19,21 +25,25 @@ function ensureDir() {
 function readStore(): AutomationStore {
   ensureDir();
   if (!fs.existsSync(AUTO_FILE)) {
-    return { rulesByUid: {}, logsByUid: {} };
+    return { rulesByUid: {}, logsByUid: {}, executedKeys: [] };
   }
   try {
     const raw = JSON.parse(fs.readFileSync(AUTO_FILE, 'utf-8')) as Partial<AutomationStore>;
     return {
       rulesByUid: raw.rulesByUid ?? {},
       logsByUid: raw.logsByUid ?? {},
+      executedKeys: Array.isArray(raw.executedKeys) ? raw.executedKeys : [],
     };
   } catch {
-    return { rulesByUid: {}, logsByUid: {} };
+    return { rulesByUid: {}, logsByUid: {}, executedKeys: [] };
   }
 }
 
 function writeStore(store: AutomationStore) {
   ensureDir();
+  if (Array.isArray(store.executedKeys) && store.executedKeys.length > 500) {
+    store.executedKeys = store.executedKeys.slice(-500);
+  }
   const tmp = `${AUTO_FILE}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf-8');
   fs.renameSync(tmp, AUTO_FILE);
@@ -60,7 +70,7 @@ export function listAutomations(uid: string): { rules: AutomationRule[]; logs: A
   const store = readStore();
   return {
     rules: store.rulesByUid[uid] ?? [],
-    logs: (store.logsByUid[uid] ?? []).slice(0, 50),
+    logs: (store.logsByUid[uid] ?? []).slice(0, 60),
   };
 }
 
@@ -80,29 +90,36 @@ export function syncUserAutomations(uid: string, rules: AutomationRule[]): Autom
   return merged;
 }
 
-export function executeAutomationRule(uid: string, rule: AutomationRule, trigger: 'scheduler' | 'manual'): AutomationRunLog {
+export function executeAutomationRule(
+  uid: string,
+  rule: AutomationRule,
+  trigger: 'scheduler' | 'manual',
+): AutomationRunLog {
   const store = readStore();
   const clock = getVNClock();
-
-  const needsExternalProvider = rule.channel === 'email_pending' || rule.channel === 'push_pending';
-  const hasSmtp = Boolean((process.env.SMTP_HOST ?? '').trim());
-  const hasPush = Boolean((process.env.VAPID_PRIVATE_KEY ?? '').trim());
+  const execKey = buildExecutionKey(rule.id, clock.dateStr, clock.timeStr);
+  const providerStatus = getNotificationProviderStatus(process.env);
 
   let status: AutomationRunLog['status'] = 'completed';
-  let summary = `[${trigger === 'manual' ? 'Chạy thủ công' : 'Lịch tự động'}] Đã tạo thông báo nội bộ: ${rule.messageTemplate}`;
+  let summary = `[${trigger === 'manual' ? 'Chạy thủ công' : 'Lịch tự động'} · ${execKey}] Đã ghi nhận thông báo trong ứng dụng: ${rule.messageTemplate}`;
 
-  if (rule.channel === 'email_pending' && !hasSmtp) {
+  if (trigger === 'scheduler' && isInQuietHours(clock.timeStr, '22:00', '07:00')) {
     status = 'skipped_no_provider';
-    summary = 'Chưa cấu hình máy chủ gửi email (SMTP_HOST) trên server — bỏ qua gửi email ngoài, chỉ ghi nhận lịch sử.';
-  } else if (rule.channel === 'push_pending' && !hasPush) {
+    summary = `[Giờ yên lặng 22:00–07:00] Tạm hoãn chạy tự động "${rule.name}".`;
+  } else if (rule.channel === 'email_pending' && !providerStatus.smtpConfigured) {
     status = 'skipped_no_provider';
-    summary = 'Chưa cấu hình khóa đẩy thông báo (VAPID_PRIVATE_KEY) — bỏ qua push ngoài, chỉ ghi nhận lịch sử.';
-  } else if (needsExternalProvider) {
-    summary = `Đã kích hoạt quy trình qua kênh ${rule.channel}.`;
+    summary = `Thiếu biến cấu hình email trên máy chủ (${providerStatus.missingSmtpVars.join(', ')}) — không gửi email giả, chỉ ghi nhật ký.`;
+  } else if (rule.channel === 'push_pending' && !providerStatus.pushConfigured) {
+    status = 'skipped_no_provider';
+    summary = `Thiếu biến cấu hình Web Push (${providerStatus.missingPushVars.join(', ')}) — không gửi push giả, chỉ ghi nhật ký.`;
+  } else if (rule.channel === 'email_pending') {
+    summary = `[${execKey}] Đã sẵn sàng cấu hình ${providerStatus.emailProvider} cho quy trình "${rule.name}".`;
+  } else if (rule.channel === 'push_pending') {
+    summary = `[${execKey}] Đã sẵn sàng cấu hình VAPID Push cho quy trình "${rule.name}".`;
   }
 
   const log: AutomationRunLog = {
-    id: `autolog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `exec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     ruleId: rule.id,
     ruleName: rule.name,
     status,
@@ -110,6 +127,7 @@ export function executeAutomationRule(uid: string, rule: AutomationRule, trigger
     executedAt: `${clock.dateStr} ${clock.timeStr}`,
   };
 
+  store.executedKeys = [...(store.executedKeys ?? []), execKey];
   store.logsByUid[uid] = [log, ...(store.logsByUid[uid] ?? [])].slice(0, 60);
   store.rulesByUid[uid] = (store.rulesByUid[uid] ?? []).map((r) =>
     r.id === rule.id ? { ...r, lastRunAt: log.executedAt, lastStatus: status } : r,
@@ -133,12 +151,13 @@ export function startAutomationScheduler() {
     try {
       const store = readStore();
       const clock = getVNClock();
-      const dayKey = `${clock.dateStr} ${clock.timeStr}`;
+      const keySet = new Set(store.executedKeys ?? []);
       for (const [uid, rules] of Object.entries(store.rulesByUid)) {
         for (const rule of rules) {
           if (!rule.enabled) continue;
           if (rule.runTime !== clock.timeStr) continue;
-          if (rule.lastRunAt === dayKey) continue; // Deduplicate within same minute
+          const execKey = buildExecutionKey(rule.id, clock.dateStr, clock.timeStr);
+          if (keySet.has(execKey)) continue; // Idempotency guard against duplicate runs
           executeAutomationRule(uid, rule, 'scheduler');
         }
       }

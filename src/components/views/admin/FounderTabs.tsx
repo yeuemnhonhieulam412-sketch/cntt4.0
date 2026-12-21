@@ -19,6 +19,7 @@ import {
   formatVNTime,
   type ActivityLogEntry,
   type AdminOverviewData,
+  type AiUsageResponse,
   type PendingAdminAction,
   type SecurityAuditEntry,
   type SystemConfigData,
@@ -122,7 +123,7 @@ export const FounderOverviewTab: React.FC<{
           <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
             <li className="flex items-center justify-between">
               <span>Phiên bản hệ thống</span>
-              <span className="font-mono font-medium">{sys?.version || 'LIFE MASTER 8.0'}</span>
+              <span className="font-mono font-medium">{sys?.version || 'LIFEMASTER ULTRA 4.0'}</span>
             </li>
             <li className="flex items-center justify-between">
               <span>Firebase Project / Firestore</span>
@@ -137,9 +138,20 @@ export const FounderOverviewTab: React.FC<{
               <span className="font-medium text-amber-700 dark:text-amber-400">Chờ xác nhận sở hữu</span>
             </li>
             <li className="flex items-center justify-between">
-              <span>OpenAI Responses API</span>
+              <span>Nhà cung cấp AI đang chạy</span>
+              <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                {sys?.aiProviders?.activeProvider === 'openai_responses'
+                  ? `OpenAI (${sys.aiProviders.activeModel || 'responses'})`
+                  : sys?.aiProviders?.activeProvider === 'gemini_api'
+                    ? `Gemini API (${sys.aiProviders.activeModel || 'gemini-helium'})`
+                    : 'Chưa cấu hình key'}
+              </span>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>OpenAI / Gemini</span>
               <span className="font-medium">
-                {sys?.aiProviders?.openai?.configured ? 'Đã cấu hình' : 'Chưa cấu hình key'}
+                {sys?.aiProviders?.openai?.configured ? 'OpenAI bật' : 'OpenAI tắt'} •{' '}
+                {sys?.aiProviders?.geminiOptional?.configured ? 'Gemini bật' : 'Gemini tắt'}
               </span>
             </li>
             <li className="flex items-center justify-between">
@@ -704,33 +716,105 @@ export const ActivityLogsTab: React.FC<{ logs: ActivityLogEntry[] }> = ({ logs }
 export const AiUsageTab: React.FC<{
   users: UserAccountRecord[];
   overview: AdminOverviewData | null;
-}> = ({ users, overview }) => {
+  aiUsage: AiUsageResponse | null;
+}> = ({ users, overview, aiUsage }) => {
   const totalUsed = users.reduce((s, u) => s + u.dailyAiUsed, 0);
   const totalLimit = users.reduce((s, u) => s + u.dailyAiLimit, 0);
+  const sum = aiUsage?.summary;
+  const prov = overview?.system.aiProviders;
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <KpiCard label="Tổng lượt AI sử dụng" value={String(totalUsed)} sub="Từ Firestore users" />
-        <KpiCard label="Tổng hạn mức ngày" value={String(totalLimit)} sub="Cộng dồn tài khoản" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard
+          label="Lượt gọi AI máy chủ"
+          value={String(sum?.totalRequests ?? 0)}
+          sub={`${sum?.successCount ?? 0} thành công · ${sum?.errorCount ?? 0} lỗi`}
+        />
+        <KpiCard
+          label="Tổng token ghi nhận"
+          value={sum ? sum.totalTokens.toLocaleString('vi-VN') : '0'}
+          sub={`In: ${(sum?.totalInputTokens ?? 0).toLocaleString('vi-VN')} · Out: ${(sum?.totalOutputTokens ?? 0).toLocaleString('vi-VN')}`}
+        />
+        <KpiCard
+          label="Độ trễ trung bình"
+          value={sum && sum.avgLatencyMs > 0 ? `${(sum.avgLatencyMs / 1000).toFixed(2)}s` : '—'}
+          sub={`Hôm nay (Firestore): ${totalUsed}/${totalLimit}`}
+        />
         <KpiCard
           label="Chi phí thực tế (USD/VNĐ)"
           value="Chưa tích hợp"
-          sub="Cần Billing API từ nhà cung cấp"
+          sub="Cần Billing API nhà cung cấp"
         />
       </div>
+
       <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <p className="font-semibold text-slate-900 dark:text-white">Trạng thái nhà cung cấp AI</p>
         <p className="mt-1">
-          OpenAI Responses API:{' '}
-          <strong>
-            {overview?.system.aiProviders?.openai?.configured ? 'Đã cấu hình' : 'Chưa cấu hình OPENAI_API_KEY'}
-          </strong>{' '}
-          • Gemini (tùy chọn phụ):{' '}
-          <strong>
-            {overview?.system.aiProviders?.geminiOptional?.configured ? 'Đã cấu hình' : 'Chưa cấu hình'}
+          Đang hoạt động:{' '}
+          <strong className="text-emerald-700 dark:text-emerald-400">
+            {prov?.activeProvider === 'openai_responses'
+              ? `OpenAI Responses API (${prov.activeModel || 'server'})`
+              : prov?.activeProvider === 'gemini_api'
+                ? `Gemini API (${prov.activeModel || 'gemini-helium'})`
+                : 'Chưa cấu hình OPENAI_API_KEY hoặc GEMINI_API_KEY'}
           </strong>
         </p>
+        <p className="mt-1 text-[11px] text-slate-500">
+          OpenAI: <strong>{prov?.openai?.configured ? 'Đã cấu hình' : 'Chưa cấu hình'}</strong> •{' '}
+          Gemini: <strong>{prov?.geminiOptional?.configured ? `Đã cấu hình (${prov.geminiOptional.model || 'gemini-helium'})` : 'Chưa cấu hình'}</strong>
+        </p>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="border-b border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-900 dark:border-slate-800 dark:text-white">
+          Nhật ký sử dụng AI gần đây (chỉ metadata, không lưu nội dung hội thoại)
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60">
+              <tr>
+                <th className="px-4 py-2.5 font-semibold">Thời gian</th>
+                <th className="px-4 py-2.5 font-semibold">Provider / Model</th>
+                <th className="px-4 py-2.5 font-semibold">Chế độ</th>
+                <th className="px-4 py-2.5 font-semibold">Token</th>
+                <th className="px-4 py-2.5 font-semibold">Độ trễ</th>
+                <th className="px-4 py-2.5 font-semibold">Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {!aiUsage || aiUsage.logs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                    Chưa có lượt gọi AI máy chủ nào được ghi nhận.
+                  </td>
+                </tr>
+              ) : (
+                aiUsage.logs.map((entry) => (
+                  <tr key={entry.id}>
+                    <td className="whitespace-nowrap px-4 py-2 font-mono text-[11px]">{formatVNTime(entry.timestamp)}</td>
+                    <td className="px-4 py-2 font-mono text-[11px]">
+                      {entry.provider === 'gemini_api' ? 'Gemini' : 'OpenAI'} · {entry.model}
+                    </td>
+                    <td className="px-4 py-2 font-mono text-[11px]">{entry.mode} ({entry.endpoint})</td>
+                    <td className="px-4 py-2 font-mono text-[11px]">
+                      {typeof entry.totalTokens === 'number' ? entry.totalTokens.toLocaleString('vi-VN') : '—'}
+                    </td>
+                    <td className="px-4 py-2 font-mono text-[11px]">
+                      {(entry.latencyMs / 1000).toFixed(2)}s
+                    </td>
+                    <td className="px-4 py-2">
+                      <StatusBadge status={entry.status} />
+                      {entry.errorCode && (
+                        <span className="ml-1.5 font-mono text-[10px] text-rose-600">{entry.errorCode}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

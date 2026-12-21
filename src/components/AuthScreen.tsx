@@ -44,15 +44,17 @@ export const AuthScreen: React.FC = () => {
         <section className="order-2 flex flex-col justify-between border-t border-slate-200 px-6 py-10 sm:px-10 lg:order-1 lg:col-span-7 lg:border-t-0 lg:border-r lg:py-14 dark:border-slate-800">
           <div>
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-sm font-bold text-white">
-                LM
-              </div>
+              <img
+                src="/icon.svg"
+                alt="LIFEMASTER ULTRA 4.0 Logo"
+                className="h-10 w-10 rounded-xl shadow-xs"
+              />
               <div>
-                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  LIFE MASTER 8.0
+                <p className="text-sm font-bold tracking-normal text-slate-900 dark:text-slate-100">
+                  LIFEMASTER ULTRA 4.0
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Intelligent Professional Ecosystem
+                  Manage Your Life. Master Your Future.
                 </p>
               </div>
             </div>
@@ -85,10 +87,9 @@ export const AuthScreen: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-200 pt-5 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            <span>Founder: Nguyễn Phạm Đức Huy</span>
-            <span>•</span>
-            <span>Tiếng Việt • VNĐ • Asia/Ho_Chi_Minh</span>
+          <div className="mt-10 flex flex-col gap-1 border-t border-slate-200 pt-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:text-slate-400">
+            <span>Founder: Nguyễn Phạm Đức Huy · Manage Your Life. Master Your Future.</span>
+            <span className="shrink-0">Tiếng Việt · VNĐ · Asia/Ho_Chi_Minh</span>
           </div>
         </section>
 

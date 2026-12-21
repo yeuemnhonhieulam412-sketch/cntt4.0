@@ -13,7 +13,8 @@ export type SecurityEventType =
   | 'account_unlock_attempt'
   | 'session_revoke_attempt'
   | 'system_config_updated'
-  | 'admin_backup_exported';
+  | 'admin_backup_exported'
+  | 'admin_data_viewed';
 
 export interface SecurityAuditEntry {
   id: string;

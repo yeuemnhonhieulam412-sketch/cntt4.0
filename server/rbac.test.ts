@@ -116,6 +116,24 @@ test('Custom Claim role=admin grants admin only, not super_admin', () => {
   );
   assert.equal(access.role, 'admin');
   assert.equal(access.isAdmin, true);
+  assert.equal(access.isModerator, true);
+  assert.equal(access.isSuperAdmin, false);
+  assert.equal(access.claimSource, 'custom_claim');
+});
+
+test('Custom Claim role=moderator grants moderator only, not admin or super_admin', () => {
+  const access = evaluateCallerAccess(
+    {
+      uid: 'uid-claim-mod',
+      email: USER_EMAIL,
+      email_verified: true,
+      role: 'moderator',
+    },
+    FOUNDER_EMAIL,
+  );
+  assert.equal(access.role, 'moderator');
+  assert.equal(access.isModerator, true);
+  assert.equal(access.isAdmin, false);
   assert.equal(access.isSuperAdmin, false);
   assert.equal(access.claimSource, 'custom_claim');
 });
@@ -129,9 +147,17 @@ test('validateRoleChangeRequest blocks non-super_admin, self-change, and super_a
     { uid: 'f1', email: FOUNDER_EMAIL, email_verified: true, role: 'super_admin' },
     FOUNDER_EMAIL,
   );
+  const moderator = evaluateCallerAccess(
+    { uid: 'm1', email: USER_EMAIL, email_verified: true, role: 'moderator' },
+    FOUNDER_EMAIL,
+  );
 
   assert.equal(
     validateRoleChangeRequest({ caller: normalUser, targetUid: 'u2', targetRole: 'admin' }).ok,
+    false,
+  );
+  assert.equal(
+    validateRoleChangeRequest({ caller: moderator, targetUid: 'u2', targetRole: 'admin' }).ok,
     false,
   );
   assert.equal(
@@ -144,6 +170,10 @@ test('validateRoleChangeRequest blocks non-super_admin, self-change, and super_a
   );
   assert.equal(
     validateRoleChangeRequest({ caller: superAdmin, targetUid: 'u2', targetRole: 'admin' }).ok,
+    true,
+  );
+  assert.equal(
+    validateRoleChangeRequest({ caller: superAdmin, targetUid: 'u2', targetRole: 'moderator' }).ok,
     true,
   );
 });

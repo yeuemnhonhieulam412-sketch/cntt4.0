@@ -1,4 +1,4 @@
-import {
+import type {
   Assignment,
   AssignmentStatus,
   Budget,
@@ -13,7 +13,7 @@ import {
   StudySession,
   TodoItem,
   Transaction,
-} from '../types/lifemaster';
+} from '../types/lifemaster.ts';
 
 export function getVNNow(nowDate: Date = new Date()): {
   dateStr: string;

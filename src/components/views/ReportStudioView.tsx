@@ -424,7 +424,7 @@ export const ReportStudioView: React.FC<ReportStudioViewProps> = ({
                   <div className="mx-auto max-w-3xl space-y-5 rounded-xl border border-slate-200 bg-white p-8 text-slate-900 shadow-xs">
                     <div className="border-t-4 border-teal-700 pt-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
-                        {activeReport.headerText || 'LIFE MASTER 8.0 — Report Studio'}
+                        {activeReport.headerText || 'LIFEMASTER ULTRA 4.0 — Report Studio'}
                       </p>
                       <h2 className="mt-2 text-2xl font-bold">{activeReport.title}</h2>
                       <p className="mt-1 text-xs text-slate-500">

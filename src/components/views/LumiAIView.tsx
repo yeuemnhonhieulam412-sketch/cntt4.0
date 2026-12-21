@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { MarkdownMessage } from '../MarkdownMessage';
 import type {
   LifeMasterState,
   LumiChatMessage,
@@ -71,8 +72,17 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [rightTab, setRightTab] = useState<'memory' | 'docs' | 'tools'>('memory');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [aiStatus, setAiStatus] = useState<{ configured: boolean; model?: string; fastModel?: string } | null>(null);
+  const [aiStatus, setAiStatus] = useState<{
+    configured: boolean;
+    provider?: string;
+    model?: string;
+    fastModel?: string;
+    openaiConfigured?: boolean;
+    geminiConfigured?: boolean;
+    streamingSupported?: boolean;
+  } | null>(null);
   const [attachedDocs, setAttachedDocs] = useState<WorkspaceDocument[]>([]);
 
   // Memory composer
@@ -90,7 +100,17 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
   useEffect(() => {
     fetch('/api/system/ai-status')
       .then((r) => r.json())
-      .then((d) => setAiStatus({ configured: Boolean(d.configured), model: d.model, fastModel: d.fastModel }))
+      .then((d) =>
+        setAiStatus({
+          configured: Boolean(d.configured),
+          provider: typeof d.provider === 'string' ? d.provider : undefined,
+          model: typeof d.model === 'string' ? d.model : undefined,
+          fastModel: typeof d.fastModel === 'string' ? d.fastModel : undefined,
+          openaiConfigured: Boolean(d.openaiConfigured),
+          geminiConfigured: Boolean(d.geminiConfigured),
+          streamingSupported: Boolean(d.streamingSupported),
+        }),
+      )
       .catch(() => setAiStatus({ configured: false }));
   }, []);
 
@@ -196,6 +216,7 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
     abortRef.current?.abort();
     abortRef.current = null;
     setIsGenerating(false);
+    setStreamingMsgId(null);
     pushToast('info', 'Đã dừng phản hồi của LUMI AI.');
   };
 
@@ -236,23 +257,61 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
     const isFirstUser = targetConv.messages.filter((m) => m.role === 'user').length === 0;
     const autoTitle = isFirstUser ? text.slice(0, 52) : targetConv.title;
 
+    const assistantMsgId = `msg-a-${Date.now()}`;
+    const placeholderMsg: LumiChatMessage = {
+      id: assistantMsgId,
+      role: 'assistant',
+      mode,
+      text: '',
+      timestamp: vn.isoMinute,
+      sourceMode:
+        aiStatus?.provider === 'openai_responses'
+          ? 'openai_responses'
+          : aiStatus?.provider === 'gemini_api'
+            ? 'gemini_api'
+            : 'local_analytics',
+      modelUsed: aiStatus?.model,
+      proposedActions: [],
+      toolLogs: [],
+    };
+
     updateState((prev) => {
       const exists = prev.lumi.conversations.some((c) => c.id === convId);
       const nextConvs = exists
         ? prev.lumi.conversations.map((c) =>
             c.id === convId
-              ? { ...c, title: autoTitle, mode, updatedAt: vn.isoMinute, messages: [...c.messages, userMsg] }
+              ? { ...c, title: autoTitle, mode, updatedAt: vn.isoMinute, messages: [...c.messages, userMsg, placeholderMsg] }
               : c,
           )
-        : [{ ...targetConv!, title: autoTitle, messages: [userMsg] }, ...prev.lumi.conversations];
+        : [{ ...targetConv!, title: autoTitle, messages: [userMsg, placeholderMsg] }, ...prev.lumi.conversations];
       return { ...prev, lumi: { ...prev.lumi, conversations: nextConvs } };
     });
 
     if (!overrideText) setInputText('');
     setIsGenerating(true);
+    setStreamingMsgId(assistantMsgId);
 
     const controller = new AbortController();
     abortRef.current = controller;
+
+    const patchAssistantMessage = (patchFn: (m: LumiChatMessage) => LumiChatMessage, nextLastResponseId?: string) => {
+      updateState((prev) => ({
+        ...prev,
+        lumi: {
+          ...prev.lumi,
+          conversations: prev.lumi.conversations.map((c) =>
+            c.id === convId
+              ? {
+                  ...c,
+                  ...(nextLastResponseId ? { lastResponseId: nextLastResponseId } : {}),
+                  updatedAt: getVNNow().isoMinute,
+                  messages: c.messages.map((m) => (m.id === assistantMsgId ? patchFn(m) : m)),
+                }
+              : c,
+          ),
+        },
+      }));
+    };
 
     try {
       const contextText = [
@@ -270,7 +329,7 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
         .join('\n\n');
 
       const token = await getIdToken();
-      const res = await fetch('/api/lumi/respond', {
+      const res = await fetch('/api/lumi/stream', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -287,56 +346,168 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
         }),
       });
 
-      const data = await res.json();
-
-      let assistantMsg: LumiChatMessage;
-      let nextResponseId = targetConv.lastResponseId;
-
-      if (data.configured && data.sourceMode === 'openai_responses' && (data.answer || (data.proposedActions?.length ?? 0) > 0)) {
-        const toolLogs: LumiToolLogEntry[] = [
-          ...((data.readToolCalls ?? []) as Array<{ toolName: string }>).map((t) => ({
-            toolName: t.toolName,
-            status: 'executed' as const,
-            summary: 'Đọc dữ liệu theo quyền cấp phép',
-            timestamp: vn.timeStr,
-          })),
-          ...((data.proposedActions ?? []) as LumiProposedAction[]).map((a) => ({
-            toolName: a.actionType,
-            status: 'pending_confirm' as const,
-            summary: a.summary,
-            timestamp: vn.timeStr,
-          })),
-        ];
-
-        nextResponseId = data.responseId || nextResponseId;
-        assistantMsg = {
-          id: `msg-a-${Date.now()}`,
-          role: 'assistant',
-          mode,
-          text: data.answer || 'Tôi đã chuẩn bị thẻ hành động bên dưới. Vui lòng kiểm tra và xác nhận trước khi áp dụng.',
-          timestamp: getVNNow().isoMinute,
-          sourceMode: 'openai_responses',
-          modelUsed: data.modelUsed,
-          responseId: data.responseId,
-          proposedActions: data.proposedActions ?? [],
-          toolLogs,
-        };
-      } else {
-        // Honest fallback to real local analytics when OPENAI_API_KEY is not configured
-        const local = runLocalLumiEngine(state, text, vn);
-        const prefix = !data.configured
-          ? 'Lưu ý minh bạch: Máy chủ chưa cấu hình `OPENAI_API_KEY` nên LUMI đang phản hồi bằng bộ phân tích dữ liệu nội bộ (không phải câu trả lời OpenAI).\n\n'
-          : data.error
-            ? `Không thể gọi OpenAI Responses API (${data.error}). Dưới đây là phân tích dữ liệu nội bộ:\n\n`
-            : '';
-
-        assistantMsg = {
-          id: `msg-a-${Date.now()}`,
-          role: 'assistant',
-          mode,
-          text: `${prefix}${local.text}`,
-          timestamp: getVNNow().isoMinute,
+      if (!res.ok || !res.body) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        patchAssistantMessage((m) => ({
+          ...m,
+          error: true,
           sourceMode: 'local_analytics',
+          text: errJson.error || `Máy chủ phản hồi lỗi HTTP ${res.status}. Vui lòng nhấn "Tạo lại" để thử lại.`,
+        }));
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulatedText = '';
+      let streamProvider: 'openai_responses' | 'gemini_api' | 'local_analytics' = placeholderMsg.sourceMode ?? 'local_analytics';
+      let streamModel: string | undefined = aiStatus?.model;
+      let donePayload: Record<string, unknown> | null = null;
+      let errorPayload: Record<string, unknown> | null = null;
+      const liveActions: LumiProposedAction[] = [];
+      const liveToolLogs: LumiToolLogEntry[] = [];
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() ?? '';
+
+        for (const block of blocks) {
+          const lines = block.split('\n');
+          const evLine = lines.find((l) => l.startsWith('event: '));
+          const dataLine = lines.find((l) => l.startsWith('data: '));
+          if (!evLine || !dataLine) continue;
+          const ev = evLine.slice(7).trim();
+          let payload: Record<string, unknown>;
+          try {
+            payload = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+
+          if (ev === 'meta') {
+            if (payload.sourceMode === 'openai_responses' || payload.sourceMode === 'gemini_api') {
+              streamProvider = payload.sourceMode;
+            }
+            if (typeof payload.modelUsed === 'string') {
+              streamModel = payload.modelUsed;
+            }
+            const fbFrom = typeof payload.fallbackFrom === 'string' ? payload.fallbackFrom : undefined;
+            patchAssistantMessage((m) => ({
+              ...m,
+              sourceMode: streamProvider,
+              modelUsed: streamModel,
+              ...(fbFrom ? { fallbackFrom: fbFrom } : {}),
+            }));
+          } else if (ev === 'delta' && typeof payload.text === 'string') {
+            accumulatedText += payload.text;
+            const snapshot = accumulatedText;
+            patchAssistantMessage((m) => ({
+              ...m,
+              text: snapshot,
+              sourceMode: streamProvider,
+              modelUsed: streamModel,
+            }));
+          } else if (ev === 'tool') {
+            if (payload.kind === 'read' && typeof payload.toolName === 'string') {
+              liveToolLogs.push({
+                toolName: payload.toolName,
+                status: 'executed',
+                summary: 'Đọc dữ liệu theo quyền cấp phép',
+                timestamp: getVNNow().timeStr,
+              });
+            } else if (payload.kind === 'action' && payload.action && typeof payload.action === 'object') {
+              const act = payload.action as LumiProposedAction;
+              liveActions.push(act);
+              liveToolLogs.push({
+                toolName: act.actionType,
+                status: 'pending_confirm',
+                summary: act.summary,
+                timestamp: getVNNow().timeStr,
+              });
+            }
+            const actSnap = [...liveActions];
+            const logSnap = [...liveToolLogs];
+            patchAssistantMessage((m) => ({
+              ...m,
+              proposedActions: actSnap,
+              toolLogs: logSnap,
+            }));
+          } else if (ev === 'error') {
+            errorPayload = payload;
+          } else if (ev === 'done') {
+            donePayload = payload;
+          }
+        }
+      }
+
+      if (errorPayload) {
+        const errMsg = String(errorPayload.error || 'Không thể kết nối tới mô hình AI.');
+        patchAssistantMessage((m) => ({
+          ...m,
+          error: true,
+          text: accumulatedText
+            ? `${accumulatedText}\n\n---\n**Lỗi gián đoạn:** ${errMsg}`
+            : `**Lỗi từ dịch vụ AI:** ${errMsg}\n\nBạn có thể nhấn **Tạo lại** để thử lại.`,
+          sourceMode: streamProvider,
+          modelUsed: streamModel,
+        }));
+        return;
+      }
+
+      const isRealAI = Boolean(
+        donePayload?.configured &&
+          (donePayload?.sourceMode === 'openai_responses' || donePayload?.sourceMode === 'gemini_api'),
+      );
+
+      if (isRealAI) {
+        const finalProvider =
+          donePayload?.sourceMode === 'openai_responses' ? 'openai_responses' : 'gemini_api';
+        const finalAnswer = String(donePayload?.answer || accumulatedText || '').trim();
+        const finalActions =
+          Array.isArray(donePayload?.proposedActions) && donePayload.proposedActions.length > 0
+            ? (donePayload.proposedActions as LumiProposedAction[])
+            : liveActions;
+        const usageObj = donePayload?.usage as { totalTokens?: number } | undefined;
+        const latencyMs = typeof donePayload?.latencyMs === 'number' ? donePayload.latencyMs : undefined;
+        const finalResponseId = typeof donePayload?.responseId === 'string' ? donePayload.responseId : undefined;
+        const fallbackFrom = typeof donePayload?.fallbackFrom === 'string' ? donePayload.fallbackFrom : undefined;
+        const abortedNote = donePayload?.aborted ? '\n\n*(Đã dừng phản hồi giữa chừng)*' : '';
+
+        patchAssistantMessage(
+          (m) => ({
+            ...m,
+            text:
+              (finalAnswer ||
+                (finalActions.length > 0
+                  ? 'Tôi đã chuẩn bị thẻ hành động bên dưới. Vui lòng kiểm tra và xác nhận trước khi áp dụng.'
+                  : 'Không nhận được nội dung phản hồi từ mô hình AI. Vui lòng thử lại.')) + abortedNote,
+            sourceMode: finalProvider,
+            modelUsed: typeof donePayload?.modelUsed === 'string' ? donePayload.modelUsed : streamModel,
+            responseId: finalResponseId,
+            latencyMs,
+            totalTokens: typeof usageObj?.totalTokens === 'number' ? usageObj.totalTokens : undefined,
+            fallbackFrom: fallbackFrom || m.fallbackFrom,
+            proposedActions: finalActions,
+            toolLogs: liveToolLogs,
+          }),
+          finalResponseId,
+        );
+      } else {
+        // Honest fallback when neither OPENAI_API_KEY nor GEMINI_API_KEY is configured
+        const local = runLocalLumiEngine(state, text, vn);
+        const prefix = String(
+          donePayload?.message ||
+            'Lưu ý minh bạch: Máy chủ chưa cấu hình `OPENAI_API_KEY` hoặc `GEMINI_API_KEY` nên LUMI đang phản hồi bằng bộ phân tích dữ liệu cục bộ.',
+        );
+        patchAssistantMessage((m) => ({
+          ...m,
+          text: `${prefix}\n\n${local.text}`,
+          sourceMode: 'local_analytics',
+          modelUsed: undefined,
           proposedActions: local.proposedActions,
           tableData: local.tableData,
           toolLogs: local.proposedActions?.map((a) => ({
@@ -345,31 +516,27 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
             summary: a.summary,
             timestamp: vn.timeStr,
           })),
-        };
+        }));
       }
-
-      updateState((prev) => ({
-        ...prev,
-        lumi: {
-          ...prev.lumi,
-          conversations: prev.lumi.conversations.map((c) =>
-            c.id === convId
-              ? {
-                  ...c,
-                  lastResponseId: nextResponseId,
-                  updatedAt: getVNNow().isoMinute,
-                  messages: [...c.messages, assistantMsg],
-                }
-              : c,
-          ),
-        },
-      }));
     } catch (err) {
-      if ((err as Error)?.name === 'AbortError') return;
+      if ((err as Error)?.name === 'AbortError') {
+        patchAssistantMessage((m) => ({
+          ...m,
+          text: m.text.trim() ? `${m.text}\n\n*(Đã dừng phản hồi)*` : '*(Đã dừng phản hồi)*',
+        }));
+        return;
+      }
+      patchAssistantMessage((m) => ({
+        ...m,
+        error: true,
+        sourceMode: 'local_analytics',
+        text: `Không thể kết nối tới máy chủ LUMI AI (${err instanceof Error ? err.message : 'lỗi mạng'}). Vui lòng nhấn **Tạo lại**.`,
+      }));
       pushToast('error', 'Lỗi kết nối tới máy chủ LUMI AI.');
     } finally {
       abortRef.current = null;
       setIsGenerating(false);
+      setStreamingMsgId(null);
     }
   };
 
@@ -475,24 +642,32 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
         }
       }
 
-      const isOpenAI = Boolean(donePayload?.configured && donePayload?.sourceMode === 'openai_responses');
+      const doneSourceMode = donePayload?.sourceMode;
+      const isRealAI = Boolean(
+        donePayload?.configured && (doneSourceMode === 'openai_responses' || doneSourceMode === 'gemini_api'),
+      );
       const local = runLocalLumiEngine(state, goal, vn);
-      const text = isOpenAI
+      const text = isRealAI
         ? String(donePayload?.answer || 'LUMI Agent đã hoàn tất bước phân tích.')
-        : `${String(donePayload?.message || donePayload?.error || 'Máy chủ chưa cấu hình OPENAI_API_KEY.')}\n\n${local.text}`;
+        : `${String(donePayload?.message || donePayload?.error || 'Máy chủ chưa cấu hình khóa API AI.')}\n\n${local.text}`;
 
+      const usageObj = donePayload?.usage as { totalTokens?: number } | undefined;
       const assistantMsg: LumiChatMessage = {
         id: `msg-a-${Date.now()}`,
         role: 'assistant',
         mode,
         text,
         timestamp: getVNNow().isoMinute,
-        sourceMode: isOpenAI ? 'openai_responses' : 'local_analytics',
-        modelUsed: isOpenAI ? String(donePayload?.modelUsed || '') : undefined,
-        proposedActions: isOpenAI
+        sourceMode: isRealAI
+          ? (doneSourceMode as 'openai_responses' | 'gemini_api')
+          : 'local_analytics',
+        modelUsed: isRealAI ? String(donePayload?.modelUsed || '') : undefined,
+        latencyMs: typeof donePayload?.latencyMs === 'number' ? donePayload.latencyMs : undefined,
+        totalTokens: typeof usageObj?.totalTokens === 'number' ? usageObj.totalTokens : undefined,
+        proposedActions: isRealAI
           ? ((donePayload?.proposedActions as LumiProposedAction[]) ?? [])
           : local.proposedActions,
-        tableData: isOpenAI ? undefined : local.tableData,
+        tableData: isRealAI ? undefined : local.tableData,
       };
       updateState((prev) => ({
         ...prev,
@@ -600,7 +775,7 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
                   content: String(action.payload.summary || 'Mở Report Studio để bổ sung chi tiết và xuất PDF/DOCX/XLSX.'),
                 },
               ],
-              headerText: 'LIFE MASTER 8.0 — Report Studio',
+              headerText: 'LIFEMASTER ULTRA 4.0 — Report Studio',
               footerText: 'Khởi tạo qua LUMI AI',
               includeToc: true,
               versions: [],
@@ -814,14 +989,30 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
         </div>
 
         {/* Honest AI status banner */}
-        {aiStatus && !aiStatus.configured && (
+        {aiStatus && !aiStatus.configured ? (
           <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
             <Info className="h-3.5 w-3.5 shrink-0" />
             <span>
-              Máy chủ chưa thiết lập biến môi trường <strong className="font-mono">OPENAI_API_KEY</strong> (Settings → Secrets). LUMI đang hoạt động ở chế độ phân tích dữ liệu cục bộ minh bạch.
+              Máy chủ chưa thiết lập <strong className="font-mono">OPENAI_API_KEY</strong> hoặc{' '}
+              <strong className="font-mono">GEMINI_API_KEY</strong> (Settings → Secrets). LUMI đang chạy chế độ phân tích dữ liệu cục bộ.
             </span>
           </div>
-        )}
+        ) : aiStatus?.configured ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/70 bg-emerald-50/50 px-4 py-1.5 text-[11px] text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+              Đang hoạt động:{' '}
+              <strong>
+                {aiStatus.provider === 'openai_responses' ? 'OpenAI Responses API' : 'Gemini API'}
+              </strong>{' '}
+              {aiStatus.model && <span className="font-mono opacity-80">({aiStatus.model})</span>}
+              {aiStatus.streamingSupported && <span className="opacity-70">· Streaming trực tiếp</span>}
+            </span>
+            {aiStatus.provider === 'gemini_api' && !aiStatus.openaiConfigured && (
+              <span className="opacity-75">OpenAI chưa cấu hình — đang dùng Gemini</span>
+            )}
+          </div>
+        ) : null}
 
         {/* Multi-Step Agent SSE Progress Bar */}
         {agentSteps.length > 0 && (
@@ -895,7 +1086,18 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
                       : 'border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-100'
                   }`}
                 >
-                  <div className="whitespace-pre-wrap">{msg.text}</div>
+                  {msg.role === 'user' ? (
+                    <div className="whitespace-pre-wrap">{msg.text}</div>
+                  ) : msg.id === streamingMsgId && !msg.text ? (
+                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-teal-600" />
+                      <span>LUMI đang suy nghĩ và chuẩn bị phản hồi…</span>
+                    </div>
+                  ) : (
+                    <div className={msg.error ? 'rounded-lg border border-rose-200 bg-rose-50/70 p-2.5 text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200' : ''}>
+                      <MarkdownMessage text={msg.text} />
+                    </div>
+                  )}
 
                   {msg.tableData && (
                     <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
@@ -967,10 +1169,20 @@ export const LumiAIView: React.FC<LumiAIViewProps> = ({
                     </div>
                   ) : (
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-1.5 text-[10px] text-slate-500 dark:border-slate-800">
-                      <span>
-                        {msg.sourceMode === 'openai_responses'
-                          ? `OpenAI Responses (${msg.modelUsed || 'server'})`
-                          : 'Phân tích dữ liệu cục bộ'}
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span>
+                          {msg.sourceMode === 'openai_responses'
+                            ? `OpenAI Responses (${msg.modelUsed || 'server'})`
+                            : msg.sourceMode === 'gemini_api'
+                              ? `Gemini API (${msg.modelUsed || 'gemini-helium'})${msg.fallbackFrom === 'openai_responses' ? ' · dự phòng từ OpenAI' : ''}`
+                              : 'Phân tích dữ liệu cục bộ'}
+                        </span>
+                        {typeof msg.latencyMs === 'number' && msg.latencyMs > 0 && (
+                          <span className="font-mono opacity-75">· {(msg.latencyMs / 1000).toFixed(1)}s</span>
+                        )}
+                        {typeof msg.totalTokens === 'number' && msg.totalTokens > 0 && (
+                          <span className="font-mono opacity-75">· {msg.totalTokens.toLocaleString('vi-VN')} tok</span>
+                        )}
                       </span>
                       <div className="flex items-center gap-3">
                         <button

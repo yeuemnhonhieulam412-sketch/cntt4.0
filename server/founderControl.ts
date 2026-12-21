@@ -47,7 +47,7 @@ export const DEFAULT_SYSTEM_CONFIG: NonSecretSystemConfig = {
   maintenanceMessage: '',
   privacyPolicySummary:
     'Hệ thống chỉ thu thập siêu dữ liệu vận hành tối thiểu. Không lưu mật khẩu gốc, token xác thực, khóa API hoặc nội dung tài chính/ghi chú riêng tư trong nhật ký quản trị.',
-  appVersion: 'LIFE MASTER 8.0',
+  appVersion: 'LIFEMASTER ULTRA 4.0',
   updatedAt: new Date(0).toISOString(),
   updatedByUid: 'system',
 };
@@ -170,7 +170,7 @@ export function sanitizeSystemConfigPatch(
       typeof input.privacyPolicySummary === 'string' && input.privacyPolicySummary.trim()
         ? input.privacyPolicySummary.trim().slice(0, 600)
         : current.privacyPolicySummary,
-    appVersion: 'LIFE MASTER 8.0',
+    appVersion: 'LIFEMASTER ULTRA 4.0',
     updatedAt: new Date().toISOString(),
     updatedByUid: actorUid.slice(0, 128),
   };
